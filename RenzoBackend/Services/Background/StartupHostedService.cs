@@ -1,3 +1,4 @@
+using RenzoBackend.Services.Auth;
 using RenzoBackend.Data;
 using RenzoBackend.Extensions;
 using RenzoBackend.Migration;
@@ -168,6 +169,22 @@ namespace RenzoBackend.Services.Background
                     _logger.LogWarning(ex, "Could not refresh SQLite query-planner statistics.");
                 }
                 await RepairWindowsUnsafeStoragePathsAsync(db, settings, cancellationToken).ConfigureAwait(false);
+                // With sign-in on, an old two-word OPDS/MCP path no longer works
+                // (finding 96), so it is replaced with a strong one the account
+                // page shows. Each user re-copies their feed URL once.
+                if (settings.AuthenticationEnabled)
+                {
+                    List<Models.Database.UserEntity> weak = (await db.Users.ToListAsync(cancellationToken).ConfigureAwait(false))
+                        .Where(u => !OpdsPathGenerator.IsStrong(u.OpdsPath)).ToList();
+                    if (weak.Count > 0)
+                    {
+                        var paths = scope.ServiceProvider.GetRequiredService<OpdsPathGenerator>();
+                        foreach (Models.Database.UserEntity u in weak)
+                            u.OpdsPath = await paths.GenerateUniquePathAsync().ConfigureAwait(false);
+                        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                        _logger.LogWarning("Replaced the old short OPDS/MCP path of {Count} account(s) with a strong one; their feed URLs changed.", weak.Count);
+                    }
+                }
                 // Count Browse's tags now, in the background, rather than on the
                 // first Browse request (a full catalogue scan).
                 scope.ServiceProvider.GetRequiredService<RenzoBackend.Services.Series.SeriesQueryService>().WarmBrowseTags();

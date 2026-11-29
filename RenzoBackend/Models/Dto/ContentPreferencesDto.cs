@@ -15,7 +15,11 @@ public class ContentPreferencesDto
     [JsonPropertyName("preferredLanguages")]
     public string[]? PreferredLanguages { get; set; }
 
+    // By name, as in EditableSettingsDto and as both clients read and send
+    // it: as a number Hub's decode threw (preferences never loaded) and the
+    // web's string was refused, failing the whole save (review finding 19).
     [JsonPropertyName("nsfwVisibility")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
     public NsfwVisibility? NsfwVisibility { get; set; }
 
     [JsonPropertyName("downloadAllChapters")]

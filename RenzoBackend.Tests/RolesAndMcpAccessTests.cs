@@ -514,6 +514,21 @@ public class RolesAndMcpAccessTests : IDisposable
         Assert.Equal("refused", cred.StatusDetail);
     }
 
+    // Review finding 96: with sign-in on, an old short OPDS/MCP path resolved
+    // its owner for any signed-in caller.
+    [Fact]
+    public async Task A_weak_opds_path_resolves_nobody_while_sign_in_is_on()
+    {
+        UserEntity owner = AddUser(UserLevel.Owner);
+        var db = Db();
+        db.Users.Single(u => u.Id == owner.Id).OpdsPath = "amber-falcon";
+        db.SaveChanges();
+        var query = new UserQueryService(Db());
+
+        Assert.Null(await query.GetByOpdsPathAsync("amber-falcon", allowWeak: false));
+        Assert.Equal(owner.Id, (await query.GetByOpdsPathAsync("amber-falcon", allowWeak: true))?.Id);
+    }
+
     // ---- second pass: peer-Admin takeover by email, invite level race ----
 
     [Fact]

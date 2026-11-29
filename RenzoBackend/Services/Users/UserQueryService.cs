@@ -44,8 +44,18 @@ public class UserQueryService
         return await _db.Users.FirstOrDefaultAsync(u => u.Username == username, token);
     }
 
-    public async Task<UserEntity?> GetByOpdsPathAsync(string opdsPath, CancellationToken token = default)
+    /// <summary>
+    /// The user an OPDS/MCP path belongs to. With sign-in on, only a strong path
+    /// counts: a weak (old two-word) one went through normal sign-in, which
+    /// accepts ANY user's token, and the controllers then acted as the path's
+    /// owner, so an invited account could reach the owner's MCP tools by trying
+    /// the old word list (review finding 96). <paramref name="allowWeak"/> is
+    /// true only when sign-in is off, where an old path keeps working.
+    /// </summary>
+    public async Task<UserEntity?> GetByOpdsPathAsync(string opdsPath, bool allowWeak, CancellationToken token = default)
     {
+        if (!allowWeak && !Auth.OpdsPathGenerator.IsStrong(opdsPath))
+            return null;
         return await _db.Users.FirstOrDefaultAsync(u => u.OpdsPath == opdsPath, token);
     }
 

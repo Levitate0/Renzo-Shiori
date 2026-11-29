@@ -192,7 +192,7 @@ namespace RenzoBackend.Services.Series
                         try
                         {
                             if (originalPath != newPath)
-                                File.Move(originalPath, newPath, true);
+                                File.Move(originalPath, newPath, overwrite: false); // never over another file (finding 93): a clash throws, is logged, and the file stays on Unknown
                             ch.Filename = newFilename;
                             ch.ShouldDownload = false;
                         }
@@ -234,7 +234,7 @@ namespace RenzoBackend.Services.Series
                             try
                             {
                                 if (originalPath != newPath)
-                                    File.Move(originalPath, newPath, true);
+                                    File.Move(originalPath, newPath, overwrite: false); // never over another file (finding 93): a clash throws, is logged, and the file stays on Unknown
                                 _db.Touch(targetProvider, a => a.Chapters);
                                 dst.Filename = newFilename;
                                 dst.DownloadDate = ch.DownloadDate;

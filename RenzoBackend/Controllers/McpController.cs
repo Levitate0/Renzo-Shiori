@@ -52,7 +52,7 @@ public class McpController : ControllerBase
         if (!_config.GetValue("Mcp:Enabled", true))
             return NotFound();
 
-        UserEntity? user = await _userQuery.GetByOpdsPathAsync(opdsPath, token);
+        UserEntity? user = await _userQuery.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token);
         if (user == null || !user.IsActive)
             return NotFound();
 

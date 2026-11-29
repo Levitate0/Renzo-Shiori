@@ -55,7 +55,7 @@ public class OpdsImageController : ControllerBase
         string opdsPath, Guid seriesId, string base64Filename, int pageIndex,
         CancellationToken token)
     {
-        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, token);
+        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token);
         if (user == null || !user.IsActive)
             return NotFound();
 

@@ -49,7 +49,7 @@ public class OpdsController : ControllerBase
 
     private async Task<(string UserAgent, UserEntity? User)> CheckUserAndUserAgentAsync(string opdsPath, CancellationToken token)
     {
-        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, token).ConfigureAwait(false);
+        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token).ConfigureAwait(false);
         if (user == null || !user.IsActive)
             return ("", null);
         return (Request.Headers.UserAgent.ToString() ?? "", user);
@@ -193,7 +193,7 @@ public class OpdsController : ControllerBase
     [HttpGet("/{opdsPath}/series/{seriesId:guid}")]
     public async Task<ActionResult> GetSeriesDetail(string opdsPath, Guid seriesId, CancellationToken token)
     {
-        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, token);
+        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token);
         if (user == null || !user.IsActive)
             return NotFound();
         string ua = Request.Headers.UserAgent.ToString() ?? "";
@@ -229,7 +229,7 @@ public class OpdsController : ControllerBase
     [HttpGet("/{opdsPath}/series/{seriesId:guid}/language/{language}")]
     public async Task<ActionResult> GetSeriesLanguageFeed(string opdsPath, Guid seriesId, string language, CancellationToken token)
     {
-        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, token);
+        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token);
         if (user == null || !user.IsActive)
             return NotFound();
         string ua = Request.Headers.UserAgent.ToString() ?? "";
@@ -264,7 +264,7 @@ public class OpdsController : ControllerBase
     [HttpGet("/{opdsPath}/series/{seriesId:guid}/chapter/{base64Filename}")]
     public async Task<ActionResult> GetChapterArchive(string opdsPath, Guid seriesId, string base64Filename, CancellationToken token)
     {
-        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, token);
+        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token);
         if (user == null || !user.IsActive)
             return NotFound();
         string? chapterFilename = DecodeBase64Url(base64Filename);
@@ -289,7 +289,7 @@ public class OpdsController : ControllerBase
     [HttpGet("/{opdsPath}/image/{key}")]
     public async Task<ActionResult> GetCachedImage(string opdsPath, string key, CancellationToken token)
     {
-        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, token);
+        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token);
         if (user == null || !user.IsActive)
             return NotFound();
 
@@ -314,7 +314,7 @@ public class OpdsController : ControllerBase
     [HttpGet("/{opdsPath}/thumb/{seriesId:guid}")]
     public async Task<ActionResult> GetSeriesThumbnail(string opdsPath, Guid seriesId, CancellationToken token)
     {
-        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, token);
+        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token);
         if (user == null || !user.IsActive)
             return NotFound();
 
@@ -355,7 +355,7 @@ public class OpdsController : ControllerBase
         string opdsPath, string user_agent, Guid seriesId, string base64Filename,
         CancellationToken token)
     {
-        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, token);
+        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token);
         if (user == null || !user.IsActive)
             return NotFound();
 
@@ -417,7 +417,7 @@ public class OpdsController : ControllerBase
         string opdsPath, Guid seriesId, string base64Filename,
         CancellationToken token)
     {
-        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, token);
+        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token);
         if (user == null || !user.IsActive)
             return NotFound();
 
@@ -457,7 +457,7 @@ public class OpdsController : ControllerBase
         string opdsPath, Guid seriesId, string base64Filename,
         CancellationToken token)
     {
-        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, token);
+        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token);
         if (user == null || !user.IsActive)
             return NotFound();
 
@@ -492,7 +492,7 @@ public class OpdsController : ControllerBase
         string opdsPath, Guid seriesId, string base64Filename,
         CancellationToken token)
     {
-        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, token);
+        UserEntity? user = await _userQueryService.GetByOpdsPathAsync(opdsPath, allowWeak: HttpContext.Items["AuthEnabled"] is not true, token);
         if (user == null || !user.IsActive)
             return NotFound();
 

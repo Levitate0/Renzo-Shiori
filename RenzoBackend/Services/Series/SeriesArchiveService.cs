@@ -413,6 +413,14 @@ namespace RenzoBackend.Services.Series
 
             foreach (ArchiveIntegrityResultDto r in sr.BadFiles)
             {
+                // Couldn't be read this time (disk error, too many open files,
+                // permissions): the file may be fine, and an imported one can't
+                // be fetched again. Left alone, row and all (finding 91).
+                if (r.Result == ArchiveResult.Unreadable)
+                {
+                    _logger.LogWarning("Cleanup: couldn't read {File}; leaving it.", r.Filename);
+                    continue;
+                }
                 if (r.Result == ArchiveResult.NoImages || r.Result == ArchiveResult.NotAnArchive)
                 {
                     string? finalName = settings.ResolveChapterFilePath(series.StoragePath, r.Filename);

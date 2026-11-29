@@ -711,8 +711,17 @@ function SeriesPageContent() {
       // client-side exception, and it could only ever happen to a sourceless
       // series: one with providers seeds a non-empty map and settles on the
       // second pass.
-      if (seededSeriesRef.current !== series.id) {
-        seededSeriesRef.current = series.id;
+      // Re-seeded whenever the SERVER's flags change (not on every refetch,
+      // which would wipe a half-typed cutoff), and never mid-save. Seeding
+      // once per id kept a copy from when the page opened, and the next
+      // unrelated save sent it back: a source a migration had just disabled
+      // came back on (review finding 94).
+      const seedKey = series.id + "|" + JSON.stringify([
+        series.pausedDownloads,
+        series.providers.map((p) => [p.id, p.useTitle, p.useCover, p.isStorage, p.useStatus, p.isDisabled, p.isUninstalled, p.fromChapter, p.priority]),
+      ]);
+      if (seededSeriesRef.current !== seedKey && !updateSeriesMutation.isPending) {
+        seededSeriesRef.current = seedKey;
         const initialSwitches: Record<string, { useTitle: boolean; useCover: boolean; useStorage: boolean; useStatus: boolean }> = {};
         const initialDisabledStates: Record<string, boolean> = {};
         const initialFromChapters: Record<string, string> = {};
@@ -743,7 +752,7 @@ function SeriesPageContent() {
     }
     // providerSwitches is deliberately NOT a dependency: this effect writes it,
     // and reading it back here is what made the write re-trigger the effect.
-  }, [series, isDeleting]);
+  }, [series, isDeleting, updateSeriesMutation.isPending]);
   // Compute derived values (only when series is available)
   const activeProviderForTitle = series?.providers.find(p =>
     !providerDeletedStates[p.id] && providerSwitches[p.id]?.useTitle
@@ -1163,6 +1172,8 @@ function SeriesPageContent() {
         return { text: 'No Images', color: 'text-yellow-600' };
       case ArchiveResult.NotFound:
         return { text: 'Not Found', color: 'text-red-600' };
+      case ArchiveResult.Unreadable:
+        return { text: "Couldn't read (kept)", color: 'text-yellow-600' };
       default:
         return { text: 'Unknown', color: 'text-gray-600' };
     }
@@ -1274,7 +1285,7 @@ function SeriesPageContent() {
           useStatus: currentSwitches?.useStatus ?? provider.useStatus,
           isDisabled: currentDisabledState ?? provider.isDisabled,
           fromChapter: currentFromChapter !== undefined ? 
-            (currentFromChapter === "" ? undefined : parseInt(currentFromChapter)) : 
+            (currentFromChapter === "" ? undefined : parseFloat(currentFromChapter)) : 
             provider.fromChapter
         };
         return updatedProvider;

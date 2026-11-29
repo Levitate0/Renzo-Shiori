@@ -894,11 +894,14 @@ export interface LatestGenre {
   count: number;
 }
 
+// The server sends these as numbers (no string-enum converter); the old
+// string values never matched, so every bad file showed as "Unknown".
 export enum ArchiveResult {
-  Fine = 'Fine',
-  NotAnArchive = 'NotAnArchive',
-  NoImages = 'NoImages',
-  NotFound = 'NotFound',
+  Fine = 0,
+  NotAnArchive = 1,
+  NoImages = 2,
+  NotFound = 3,
+  Unreadable = 4,
 }
 
 export enum ErrorDownloadAction {

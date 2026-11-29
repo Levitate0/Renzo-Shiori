@@ -225,8 +225,17 @@ namespace RenzoBackend.Services.Helpers
         /// </summary>
         /// <param name="archivePath">Path to the archive file</param>
         /// <returns>List of file names in the archive, or empty list if archive is not supported</returns>
-        public static List<string> GetArchiveFileNames(string archivePath)
+        public static List<string> GetArchiveFileNames(string archivePath) => GetArchiveFileNames(archivePath, out _);
+
+        /// <summary>
+        /// As above; <paramref name="unreadable"/> says the file could not be READ
+        /// (an I/O or permission error), as opposed to read and found not to be
+        /// an archive. Every failure used to come back as "not an archive", and
+        /// Cleanup deletes those (review finding 91).
+        /// </summary>
+        public static List<string> GetArchiveFileNames(string archivePath, out bool unreadable)
         {
+            unreadable = false;
             var fileNames = new List<string>();
 
             if (string.IsNullOrEmpty(archivePath) || !File.Exists(archivePath))
@@ -250,6 +259,11 @@ namespace RenzoBackend.Services.Helpers
                     }
                 }
             }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                unreadable = true;
+                return new List<string>();
+            }
             catch
             {
                 // If ArchiveFactory fails, try with IReader (supports formats like TAR)
@@ -267,6 +281,11 @@ namespace RenzoBackend.Services.Helpers
                             fileNames.Add(reader.Entry.Key);
                         }
                     }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    unreadable = true;
+                    return new List<string>();
                 }
                 catch
                 {
@@ -339,7 +358,9 @@ namespace RenzoBackend.Services.Helpers
         {
             if (string.IsNullOrEmpty(archivePath) || !File.Exists(archivePath))
                 return ArchiveResult.NotFound;
-            var fileNames = GetArchiveFileNames(archivePath);
+            var fileNames = GetArchiveFileNames(archivePath, out bool unreadable);
+            if (unreadable)
+                return ArchiveResult.Unreadable;
             if (fileNames.Count == 0)
                 return ArchiveResult.NotAnArchive;
             if (ArchiveItContainsImages(fileNames))
@@ -516,8 +537,12 @@ namespace RenzoBackend.Services.Helpers
             if (!File.Exists(archivePath))
                 throw new FileNotFoundException($"Archive not found: {archivePath}");
 
-            // Use a temp file for the new archive
-            string tempArchivePath = Path.GetTempFileName();
+            // The new archive is written beside the original and renamed over it:
+            // a rename on the same filesystem is atomic, so an interrupted run
+            // (container recreate, full disk) leaves the original whole. Copying
+            // a /tmp file over it truncated the original first (finding 92).
+            string tempArchivePath = Path.Combine(Path.GetDirectoryName(archivePath)!,
+                "." + Path.GetFileName(archivePath) + "." + Guid.NewGuid().ToString("N")[..8] + ".rz-tmp");
             try
             {
                 // Open the original archive
@@ -551,7 +576,7 @@ namespace RenzoBackend.Services.Helpers
                 }
                 // Replace the original archive
                 originalStream.Close();
-                File.Copy(tempArchivePath, archivePath, overwrite: true);
+                File.Move(tempArchivePath, archivePath, overwrite: true);
             }
             finally
             {

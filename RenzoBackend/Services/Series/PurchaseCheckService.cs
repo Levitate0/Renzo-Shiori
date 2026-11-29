@@ -21,17 +21,20 @@ namespace RenzoBackend.Services.Series;
 /// </summary>
 public class PurchaseCheckService
 {
+    // camelCase on the wire, as both clients read it: the server has no naming
+    // policy, so these went out PascalCase and the button always said there
+    // was nothing to check (review finding 18).
     public sealed class Progress
     {
-        public bool Running { get; set; }
-        public int Total { get; set; }
-        public int Checked { get; set; }
-        public int Owned { get; set; }
-        public int StillLocked { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("running")] public bool Running { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("total")] public int Total { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("checked")] public int Checked { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("owned")] public int Owned { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("stillLocked")] public int StillLocked { get; set; }
         /// <summary>Couldn't tell: the source timed out or errored.</summary>
-        public int Failed { get; set; }
-        public string? Error { get; set; }
-        public DateTime? FinishedAt { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("failed")] public int Failed { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("error")] public string? Error { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("finishedAt")] public DateTime? FinishedAt { get; set; }
     }
 
     private readonly ConcurrentDictionary<Guid, Progress> _runs = new();

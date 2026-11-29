@@ -178,14 +178,7 @@ public class AuthController : ControllerBase
             // public access keeps the Secure flag; plain-HTTP LAN access (private IP)
             // would silently never store a Secure cookie, which broke Remember Me on
             // the local network — and the flag protects nothing on a plaintext link.
-            Response.Cookies.Append("refresh_token", rawRefreshToken, new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = Request.IsHttps,
-                SameSite = SameSiteMode.Strict,
-                Expires = expiresAt,
-                Path = "/api/auth/refresh"
-            });
+            SetRefreshCookie(rawRefreshToken, expiresAt);
         }
 
         return Ok(new LoginResponseDto
@@ -244,7 +237,7 @@ public class AuthController : ControllerBase
             _logger.LogWarning(
                 "Refresh rejected from {Ip}: the token is unknown, revoked, or past the replaced-token grace. Signing this device out.",
                 ClientIp());
-            Response.Cookies.Delete("refresh_token");
+            ClearRefreshCookie();
             return Unauthorized(new { error = "Invalid or expired refresh token" });
         }
 
@@ -254,20 +247,48 @@ public class AuthController : ControllerBase
         DateTime newExpiresAt = DateTime.UtcNow.AddDays(_jwtTokenService.GetRememberMeExpirationDays());
 
         // Secure follows the request scheme for the same LAN-vs-tunnel reason as in Login.
-        Response.Cookies.Append("refresh_token", newRawRefreshToken, new CookieOptions
-        {
-            HttpOnly = true,
-            Secure = Request.IsHttps,
-            SameSite = SameSiteMode.Strict,
-            Expires = newExpiresAt,
-            Path = "/api/auth/refresh"
-        });
+        SetRefreshCookie(newRawRefreshToken, newExpiresAt);
 
         return Ok(new LoginResponseDto
         {
             Token = accessToken,
             User = UserDto.FromEntity(matchedUser)
         });
+    }
+
+    // The refresh cookie's path. It was /api/auth/refresh, so the browser never
+    // sent it to /api/auth/logout (nothing was revoked: signing out and
+    // reloading signed you back in), to the password change (which then
+    // revoked the device that made it) or to the device list, and the
+    // deletes, made with the default path, never matched it (review finding 8).
+    private const string RefreshCookiePath = "/api/auth";
+    private const string OldRefreshCookiePath = "/api/auth/refresh";
+
+    private void SetRefreshCookie(string raw, DateTime expires) => SetRefreshCookie(Response, Request.IsHttps, raw, expires);
+    private void ClearRefreshCookie() => ClearRefreshCookie(Response);
+
+    internal static void SetRefreshCookie(HttpResponse response, bool https, string raw, DateTime expires)
+    {
+        // Secure follows the request scheme for the LAN-vs-tunnel reason in Login.
+        response.Cookies.Append("refresh_token", raw, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = https,
+            SameSite = SameSiteMode.Strict,
+            Expires = expires,
+            Path = RefreshCookiePath,
+        });
+        // A cookie from before the change sits on the old path and would be
+        // sent first (the longer path wins), so it is expired as the new one
+        // lands. AFTER the new one: Hub up to 1.6.21 keeps the first
+        // refresh_token in a response, and an empty one signs it out.
+        response.Cookies.Delete("refresh_token", new CookieOptions { Path = OldRefreshCookiePath });
+    }
+
+    internal static void ClearRefreshCookie(HttpResponse response)
+    {
+        response.Cookies.Delete("refresh_token", new CookieOptions { Path = RefreshCookiePath });
+        response.Cookies.Delete("refresh_token", new CookieOptions { Path = OldRefreshCookiePath });
     }
 
     /// <summary>
@@ -283,7 +304,7 @@ public class AuthController : ControllerBase
         if (!string.IsNullOrWhiteSpace(rawRefreshToken))
             await _refreshSessions.RevokeByTokenAsync(rawRefreshToken, token).ConfigureAwait(false);
 
-        Response.Cookies.Delete("refresh_token");
+        ClearRefreshCookie();
         return Ok(new { success = true });
     }
 
@@ -340,14 +361,7 @@ public class AuthController : ControllerBase
                 .CreateAsync(user, pairing.DeviceName ?? "TV", pairing.RequestIp, isTvPairing: true, token)
                 .ConfigureAwait(false);
 
-            Response.Cookies.Append("refresh_token", rawRefreshToken, new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = Request.IsHttps,
-                SameSite = SameSiteMode.Strict,
-                Expires = session.ExpiresAt,
-                Path = "/api/auth/refresh",
-            });
+            SetRefreshCookie(rawRefreshToken, session.ExpiresAt);
 
             return Ok(new
             {
