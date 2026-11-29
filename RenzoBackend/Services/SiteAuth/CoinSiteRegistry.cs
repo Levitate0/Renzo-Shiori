@@ -453,7 +453,7 @@ public class CoinSiteRegistry
     /// The installed extension's current host for this provider, and the hosts
     /// earlier versions of the same source used.
     /// </summary>
-    private async Task<(string? Host, IReadOnlyCollection<string> Previous)> LiveSiteAsync(string provider, CancellationToken token)
+    internal async Task<(string? Host, IReadOnlyCollection<string> Previous)> LiveSiteAsync(string provider, CancellationToken token)
     {
         List<Models.Database.ProviderStorageEntity> providers =
             await _providerCache.GetCachedProvidersAsync(token).ConfigureAwait(false);

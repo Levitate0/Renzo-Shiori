@@ -515,12 +515,9 @@ public class SiteAuthService
     /// the redirect would turn the login POST into a GET and drop the
     /// credentials (Violet Scans, 2026-09-28 onwards).
     /// </summary>
-    /// <summary>Whether <paramref name="host"/> is the base host of an installed source.</summary>
-    internal static bool IsKnownSiteHost(string host, IEnumerable<Uri> installedBaseUrls)
-    {
-        string h = SourceHostsService.Normalize(host);
-        return installedBaseUrls.Any(u => SourceHostsService.Normalize(u.Host) == h);
-    }
+    /// <summary>Whether <paramref name="host"/> is the source's own installed host.</summary>
+    internal static bool IsOwnSiteHost(string host, string? ownHost) =>
+        !string.IsNullOrEmpty(ownHost) && SourceHostsService.Normalize(host) == SourceHostsService.Normalize(ownHost);
 
     private async Task FollowSiteMoveAsync(string provider, CoinSiteDefinition def, CancellationToken token)
     {
@@ -537,15 +534,15 @@ public class SiteAuthService
             if (!resp.IsSuccessStatusCode || string.IsNullOrEmpty(landed) ||
                 SourceHostsService.Normalize(landed) == SourceHostsService.Normalize(def.Domain))
                 return;
-            // Only to a host an installed extension already uses. A dead or
-            // lapsed domain redirects to parking pages and "we moved" notices
-            // too, and the saved password would be posted there (review
-            // finding 5, 2026-11-28). A real move reaches us through the
-            // extension's update as well (OnSourceMovedAsync).
-            IEnumerable<Uri> known = _services.GetService<SourceHostsService>()?.AllCurrent().Values ?? [];
-            if (!IsKnownSiteHost(landed, known))
+            // Only to the host this source's own installed extension uses. A
+            // dead or lapsed domain redirects to parking pages and "we moved"
+            // notices too, and the saved password would be posted there
+            // (review findings 5 and 106, 2026-11-28). A real move reaches us
+            // through the extension's update as well (OnSourceMovedAsync).
+            (string? own, _) = await _registry.LiveSiteAsync(provider, token).ConfigureAwait(false);
+            if (!IsOwnSiteHost(landed, own))
             {
-                _logger.LogWarning("Site login {Provider}: {Old} redirects to {New}, which no installed extension uses; not signing in there.",
+                _logger.LogWarning("Site login {Provider}: {Old} redirects to {New}, which is not this source's own host; not signing in there.",
                     provider, def.Domain, landed);
                 return;
             }
@@ -659,11 +656,13 @@ public class SiteAuthService
         try
         {
             var jar = new CookieContainer();
-            using var handler = new HttpClientHandler
+            // Redirects followed by hand: a 307/308 resends the body, password
+            // included, so those are only followed within the site (finding 106).
+            using var handler = new SameSiteRedirectHandler(new HttpClientHandler
             {
                 CookieContainer = jar, UseCookies = true,
-                AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = true
-            };
+                AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = false
+            });
             using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd(
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
