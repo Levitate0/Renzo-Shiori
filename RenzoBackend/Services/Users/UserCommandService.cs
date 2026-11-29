@@ -188,7 +188,7 @@ public class UserCommandService
             target.Email = string.IsNullOrWhiteSpace(email) ? null : email.Trim();
 
         if (preferences != null)
-            target.Preferences = string.IsNullOrWhiteSpace(preferences) ? null : preferences;
+            target.Preferences = MergePreferences(target.Preferences, preferences);
 
         if (removeAvatar == true)
         {
@@ -291,5 +291,42 @@ public class UserCommandService
         user.OpdsPath = newPath;
         await _db.SaveChangesAsync(token);
         return newPath;
+    }
+
+    /// <summary>
+    /// Applies a preferences write on top of the stored blob, key by key: keys
+    /// sent replace their stored value, a key sent as null is removed, and keys
+    /// not sent are kept. Replacing the whole blob let any client holding an
+    /// older copy (a tab left open) switch settings back, auto-buy included
+    /// (review finding 7, 2026-11-28). A blank write still clears everything;
+    /// anything that is not a JSON object is stored as sent, as before.
+    /// </summary>
+    internal static string? MergePreferences(string? stored, string incoming)
+    {
+        if (string.IsNullOrWhiteSpace(incoming))
+            return null;
+        System.Text.Json.Nodes.JsonObject? update;
+        try { update = System.Text.Json.Nodes.JsonNode.Parse(incoming) as System.Text.Json.Nodes.JsonObject; }
+        catch (System.Text.Json.JsonException) { update = null; }
+        if (update is null)
+            return incoming;
+        System.Text.Json.Nodes.JsonObject merged;
+        try
+        {
+            merged = string.IsNullOrWhiteSpace(stored)
+                ? new()
+                : System.Text.Json.Nodes.JsonNode.Parse(stored) as System.Text.Json.Nodes.JsonObject ?? new();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            merged = new(); // an unreadable stored blob gives way to the write
+        }
+        foreach ((string key, System.Text.Json.Nodes.JsonNode? value) in update.ToList())
+        {
+            update.Remove(key);
+            if (value is null) merged.Remove(key);
+            else merged[key] = value;
+        }
+        return merged.ToJsonString();
     }
 }

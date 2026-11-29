@@ -28,9 +28,9 @@ export async function markOnboarded(user: User | null | undefined): Promise<void
   if (!user) return;
   const prefs = parseThemePrefs(user.preferences);
   if ((prefs.onboardedVersion ?? 0) >= ONBOARDING_VERSION) return;
-  prefs.onboardedVersion = ONBOARDING_VERSION;
   try {
-    await userService.updateMe({ preferences: serializeThemePrefs(prefs) });
+    // Only this key: the server merges it into the stored blob.
+    await userService.updateMe({ preferences: serializeThemePrefs({ onboardedVersion: ONBOARDING_VERSION }) });
   } catch {
     // Non-fatal: they just might see the tour again on next load.
   }

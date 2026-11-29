@@ -35,7 +35,7 @@ public class BrowserSignInOutcomeTests
     [Fact]
     public void Sign_in_starts_by_clearing_the_sites_cookies_and_logs_them()
     {
-        var steps = BrowserSignIn.Steps("u", "p");
+        var steps = BrowserSignIn.Steps("u", "p", "site.example");
         Assert.Equal("clearSiteCookies", steps[BrowserSignIn.ClearedStep].Action);
         Assert.Contains("\"submit\"", steps[BrowserSignIn.SubmitStep].Js);
         Func<int, string?> r = i =>
@@ -49,10 +49,29 @@ public class BrowserSignInOutcomeTests
     [Fact]
     public void Said_step_comes_after_done_and_before_the_final_wait()
     {
-        var steps = BrowserSignIn.Steps("u", "p");
+        var steps = BrowserSignIn.Steps("u", "p", "site.example");
         Assert.Contains("\"done\"", steps[BrowserSignIn.SubmitStep + 1].Js);
         Assert.Contains("\"said\"", steps[BrowserSignIn.SaidStep].Js);
         Assert.Equal(BrowserSignIn.SaidStep + 3, steps.Count);
         Assert.Equal("syncSiteCookiesToJar", steps[^1].Action);
+    }
+
+    // Review CR-2 (2026-11-28): the sync ran after a refused sign-in too.
+    [Fact]
+    public void Cookie_sync_runs_only_when_the_sign_in_was_accepted()
+    {
+        var sync = BrowserSignIn.Steps("u", "p", "site.example")[^1];
+        Assert.Equal("syncSiteCookiesToJar", sync.Action);
+        Assert.Equal(BrowserSignIn.SubmitStep + 1, sync.IfStep);
+        Assert.Equal("done", sync.IfResult);
+    }
+
+    // Review finding 4: the password may only be typed on the site itself.
+    [Fact]
+    public void Open_and_submit_carry_the_site_host()
+    {
+        var steps = BrowserSignIn.Steps("u", "p", "site.example");
+        Assert.Contains("\"site.example\"", steps[BrowserSignIn.SubmitStep - 2].Js);
+        Assert.EndsWith("\"submit\",\"u\",\"p\",\"site.example\")", steps[BrowserSignIn.SubmitStep].Js);
     }
 }

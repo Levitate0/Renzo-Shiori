@@ -227,9 +227,15 @@ namespace RenzoBackend.Services.Background
                 // Update job status to running
                 job.Status = QueueStatus.Running;
                 job.StartedDate = DateTime.UtcNow;
-                
-                // Save changes through the service
-                await UpdateJobStatusAsync(job, stoppingToken).ConfigureAwait(false);
+
+                Exception? markFailed = await MarkRunningOrReleaseAsync(runningJobsInQueue, job.Id.ToString(),
+                    () => UpdateJobStatusAsync(job, stoppingToken), stoppingToken).ConfigureAwait(false);
+                if (markFailed != null)
+                {
+                    _logger.LogWarning(markFailed, "Could not mark job {JobId} ({Group}) Running; its slot was released and it will be picked again.",
+                        job.Id, job.GroupKey);
+                    continue;
+                }
                 jobManagement.DetachJob(job);
                 
                 // Track in-flight job task so we can drain on shutdown.
@@ -354,6 +360,34 @@ namespace RenzoBackend.Services.Background
             }
 
             return jobsByPriority.SelectMany(a => a.Value).Take(availableSlots).ToList();
+        }
+
+        /// <summary>
+        /// Runs the "mark Running" write for a job whose slot is already reserved.
+        /// If the write throws (SQLite "database is locked" did, 2026-11-26), the
+        /// slot is given back: the row is still Waiting, so ReclaimStuckJobsAsync
+        /// (which only sees Running rows) would never free it, and the id would
+        /// hold a slot and block its group until a restart.
+        /// </summary>
+        /// Returns null on success, or the swallowed exception.
+        internal static async Task<Exception?> MarkRunningOrReleaseAsync(ConcurrentDictionary<string, byte> running,
+            string jobId, Func<Task> markRunning, CancellationToken stoppingToken)
+        {
+            try
+            {
+                await markRunning().ConfigureAwait(false);
+                return null;
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                running.TryRemove(jobId, out _);
+                return ex;
+            }
+            catch
+            {
+                running.TryRemove(jobId, out _);
+                throw;
+            }
         }
 
         private async Task UpdateJobStatusAsync(EnqueueEntity job, CancellationToken stoppingToken)

@@ -2,7 +2,8 @@
  * Account-wide "auto-buy paid chapters" switch, kept in the per-user
  * `preferences` blob under `autoBuyPaidChapters` (read server-side by
  * UserPriorityPrefsExtensions.GetAutoBuyPaidChapters). A series can override it.
- * Writes round-trip the whole blob so no other key is lost.
+ * Callers send only this key (pass null as the existing blob): the server
+ * merges it into the stored preferences.
  */
 export function parseAutoBuyPref(json?: string | null): boolean {
   if (!json) return false;

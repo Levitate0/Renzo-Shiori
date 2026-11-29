@@ -98,8 +98,11 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
         /// <paramref name="PollMs"/> until it returns a truthy value or <paramref name="TimeoutMs"/>
         /// passes. An empty script is a plain pause. <paramref name="Action"/> runs an engine-side
         /// step instead of a script: "clearSiteCookies" drops Chromium's cookies for the page's
-        /// site (Cloudflare's kept) and reports their names.</summary>
-        public sealed record PageScriptStep(string Js, int TimeoutMs, int PollMs = 1000, string? Action = null);
+        /// site (Cloudflare's kept) and reports their names. With <paramref name="IfStep"/> and
+        /// <paramref name="IfResult"/>, the step runs only when step IfStep returned IfResult;
+        /// otherwise it is skipped and reports "skipped".</summary>
+        public sealed record PageScriptStep(string Js, int TimeoutMs, int PollMs = 1000, string? Action = null,
+            int? IfStep = null, string? IfResult = null);
 
         /// <summary>
         /// Opens <paramref name="url"/> in the engine's WebView (its cookie store, so a
@@ -112,7 +115,7 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
             {
                 url,
                 userAgent,
-                steps = steps.Select(s => new { js = s.Js, timeoutMs = s.TimeoutMs.ToString(), pollMs = s.PollMs.ToString(), action = s.Action }).ToList(),
+                steps = steps.Select(s => new { js = s.Js, timeoutMs = s.TimeoutMs.ToString(), pollMs = s.PollMs.ToString(), action = s.Action, ifStep = s.IfStep?.ToString(), ifResult = s.IfResult }).ToList(),
             };
             using var doc = await PostJsonAsync("/webview/script", body, token).ConfigureAwait(false);
             var list = new List<string?>();

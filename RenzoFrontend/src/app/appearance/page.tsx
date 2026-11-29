@@ -22,7 +22,7 @@ import {
   hslStrToHex,
   hexToHslStr,
 } from "@/lib/utils/theme-preset";
-import { parseThemePrefs, serializeThemePrefs, type ThemePrefs } from "@/lib/utils/theme-prefs";
+import { serializeThemePrefs, type ThemePrefs } from "@/lib/utils/theme-prefs";
 
 /**
  * Per-user Appearance page. Named theme presets (palette + accent) with live
@@ -38,10 +38,9 @@ export default function AppearancePage() {
 
   const persist = useCallback(
     (overrides: Partial<ThemePrefs>, debounce = false) => {
+      // Only the appearance keys: the server merges them into the stored
+      // blob, so a stale copy here can't put back other settings.
       const prefs: ThemePrefs = {
-        // Preserve non-appearance keys in the shared preferences blob (e.g. the
-        // onboarding flag) so saving a theme never clobbers them.
-        ...parseThemePrefs(user?.preferences),
         preset: overrides.preset ?? preset,
         accent: overrides.accent ?? (customOn ? "custom" : "preset"),
         accentCustom: overrides.accentCustom ?? customHsl,

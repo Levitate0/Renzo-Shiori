@@ -211,7 +211,7 @@ export function DefaultPriorityOrderTab() {
     setSaving(true);
     try {
       await userService.updateMe({
-        preferences: mergePriorityPrefs(user?.preferences, { defaultSourcePriorityOrder: order }),
+        preferences: mergePriorityPrefs(null, { defaultSourcePriorityOrder: order }),
       });
       await refreshAuth();
       toast({ title: "Default priority order saved" });

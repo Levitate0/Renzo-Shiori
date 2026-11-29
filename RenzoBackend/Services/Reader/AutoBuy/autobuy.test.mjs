@@ -1,0 +1,52 @@
+// Run: node --test RenzoBackend/Services/Reader/AutoBuy/autobuy.test.mjs
+// Feeds button labels, dialog texts and hosts through autobuy.js's own rules
+// (review findings 3, 4 and CR-8, 2026-11-28). No DOM: the script only needs
+// a window to hang its functions on.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const src = fs.readFileSync(new URL('./autobuy.js', import.meta.url), 'utf8');
+const window = {};
+vm.runInNewContext(src, { window, location: { href: 'https://site.example/' } });
+const { eligible, dialogOk, sameSite, saidKind } = window.__rzAutoBuyRules;
+
+test('one-chapter buttons are eligible', () => {
+  for (const t of ['Unlock this chapter', 'Unlock Chapter 50 (10 coins)', 'Buy for 30 coins', 'Unlock 1 chapter', 'Read now for 5 points', 'Purchase'])
+    assert.ok(eligible(t), t);
+});
+
+test('packs, bulk unlocks, plans and real money are not', () => {
+  for (const t of [
+    'Buy 100 coins', 'Get 500 points', 'Unlock 10 chapters (270 coins)', 'Unlock entire series',
+    'Unlock whole season', 'Buy premium', 'Purchase monthly plan', 'Unlock all', 'Buy bundle',
+    'Unlock for 4,99', 'Buy for 15 zł', 'Unlock $1.99', 'Unlock next 3 episodes', 'Sign in to unlock',
+  ])
+    assert.ok(!eligible(t), t);
+});
+
+test('a dialog about money, packs or plans is never confirmed', () => {
+  assert.ok(dialogOk('Unlock Chapter 12 for 30 coins? OK Cancel'));
+  for (const t of [
+    'Not enough coins. Buy 100 coins for $0.99? Continue',
+    'Unlock 10 chapters for 270 coins? Confirm',
+    'Start your premium subscription. Proceed',
+    'This will charge 4,99 to your card. OK',
+  ])
+    assert.ok(!dialogOk(t), t);
+});
+
+test('the saved password only goes to the site or its subdomains', () => {
+  assert.ok(sameSite('site.example', 'site.example'));
+  assert.ok(sameSite('www.site.example', 'site.example'));
+  assert.ok(sameSite('auth.site.example', 'www.site.example'));
+  for (const h of ['discord.com', 'accounts.google.com', 'evilsite.example', 'site.example.evil.io', null])
+    assert.ok(!sameSite(h, 'site.example'), String(h));
+});
+
+test('what the site said is logged as a kind, never its text', () => {
+  assert.equal(saidKind('Invalid email or password'), 'wrong login');
+  assert.equal(saidKind('Too many attempts, try again later'), 'too many attempts');
+  assert.equal(saidKind('Welcome back, jane@mail.example'), 'other message (31 chars)');
+});

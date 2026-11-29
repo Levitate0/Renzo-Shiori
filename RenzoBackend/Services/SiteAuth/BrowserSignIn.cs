@@ -39,8 +39,12 @@ public static class BrowserSignIn
     internal static SidecarClient.PageScriptStep Ready() =>
         new("document.readyState=='complete'&&!!document.body&&document.body.innerText.length>200", 30_000);
 
-    /// <summary>The sign-in, as page-script steps to run on any page of the site.</summary>
-    public static List<SidecarClient.PageScriptStep> Steps(string user, string pass) => new()
+    /// <summary>
+    /// The sign-in, as page-script steps to run on any page of the site.
+    /// <paramref name="siteHost"/> is the only host (with its subdomains) the
+    /// script will follow a sign-in link to or type the password on.
+    /// </summary>
+    public static List<SidecarClient.PageScriptStep> Steps(string user, string pass, string siteHost) => new()
     {
         // From a clean slate: opening the page pushed the server's own login
         // into Chromium, and signing in on top of it left two sessions there.
@@ -49,16 +53,18 @@ public static class BrowserSignIn
         new("", 0, Action: "clearSiteCookies"),
         Ready(),
         new("", 3_000),
-        new(Call("__rzLogin", "open"), 2_000),
+        new(Call("__rzLogin", "open", siteHost), 2_000),
         new(Call("__rzLogin", "form"), 20_000),
-        new(Call("__rzLogin", "submit", user, pass), 2_000),
+        new(Call("__rzLogin", "submit", user, pass, siteHost), 2_000),
         new(Call("__rzLogin", "done"), 15_000),
         new(Call("__rzLogin", "said"), 1_000),
         new("", 3_000),
         // The new session into the server's jar too: the per-page copy covers
         // only the page's host, not the site's API host, so the server kept
-        // reading with the session this sign-in had just ended.
-        new("", 0, Action: "syncSiteCookiesToJar"),
+        // reading with the session this sign-in had just ended. Only when the
+        // site took the login: after a refused one, the browser's signed-out
+        // cookies would replace the server's still-valid session.
+        new("", 0, Action: "syncSiteCookiesToJar", IfStep: SubmitStep + 1, IfResult: "done"),
     };
 
     /// <summary>
@@ -88,7 +94,7 @@ public static class BrowserSignIn
     public static async Task<string> RunAsync(SidecarProcessManager sidecar, string url, string user, string pass, CancellationToken token)
     {
         await sidecar.EnsureStartedAsync().ConfigureAwait(false);
-        List<string?> r = await sidecar.Client.RunPageScriptAsync(url, null, Steps(user, pass), token).ConfigureAwait(false);
+        List<string?> r = await sidecar.Client.RunPageScriptAsync(url, null, Steps(user, pass, new Uri(url).Host), token).ConfigureAwait(false);
         string? Result(int i) => i < r.Count ? Unwrap(r[i]) : null;
         string? submit = Result(SubmitStep);
         if (submit == null)

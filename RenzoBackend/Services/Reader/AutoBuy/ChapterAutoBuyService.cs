@@ -336,7 +336,7 @@ public class ChapterAutoBuyService
         int inspectAt;
         if (login is { } l)
         {
-            steps.AddRange(BrowserSignIn.Steps(l.User, l.Pass));
+            steps.AddRange(BrowserSignIn.Steps(l.User, l.Pass, new Uri(url).Host));
             steps.Add(new("location.href=" + JsonSerializer.Serialize(url) + ";true", 2_000));
             steps.Add(new("", 2_000));
         }

@@ -46,7 +46,7 @@ export function SiteLoginsSection() {
   const toggleAutoBuy = async (on: boolean) => {
     setSavingAutoBuy(true);
     try {
-      await userService.updateMe({ preferences: mergeAutoBuyPref(user?.preferences, on) });
+      await userService.updateMe({ preferences: mergeAutoBuyPref(null, on) });
       await refreshAuth();
     } catch {
       toast.error("Couldn't save the auto-buy setting");

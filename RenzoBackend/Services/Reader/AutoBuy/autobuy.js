@@ -18,9 +18,16 @@
   }
   function num(t) { var m = /(\d[\d,.]*)/.exec(t || ""); return m ? parseFloat(m[1].replace(/,/g, "")) : null; }
 
-  // Never a single-chapter purchase: real money, coin packs, bundles, top-ups.
-  var MONEY = /[$€£¥₩₹]|\b(usd|eur|gbp|paypal|card)\b/i;
-  var NOT_ONE_CHAPTER = /\b(all|bundle|packs?|package|season|volume|wallet|top ?up|recharge|subscribe|subscription|vip|membership|pass|gift|earn|shop|store|get( my)? coins|(buy|purchase|get) (more )?coins|download)\b/i;
+  // Never a single-chapter purchase: real money, coin packs, bundles, top-ups,
+  // plans. A price with cents ("4,99", "15.00") is money too.
+  var MONEY = /[$€£¥₩₹₱₽₺₫฿]|zł|\b(usd|eur|gbp|cad|aud|inr|php|idr|brl|pln|rub|thb|vnd|jpy|krw|rp|paypal|card)\b|\d[.,]\d{2}\b/i;
+  var NOT_ONE_CHAPTER = /\b(all|bundle|packs?|package|season|volume|wallet|top ?up|recharge|subscribe|subscription|vip|membership|pass|gift|earn|shop|store|get( my)? coins|(buy|purchase|get) (more )?coins|download|entire|whole|batch|bulk|premium|plans?|monthly|month|yearly|annual|lifetime|unlimited|unlock (the )?series)\b/i;
+  // "Unlock 10 chapters", "next 3 episodes": anything but one.
+  var MULTI = /\b(?!1\b)\d+\s*(chapters?|episodes?|eps?)\b/i;
+  // "Buy 100 coins", "Get 500 points": a pack, whatever else the label says.
+  var PACK = /\b(buy|get|purchase|add)\s+\d[\d,.]*\s*(coins?|points?|gems?|tokens?|credits?)\b/i;
+  // A confirm dialog that talks about any of these is not a one-chapter buy.
+  var BULK_DIALOG = /\b(subscribe|subscription|membership|vip|premium|top ?up|recharge|bundle|entire|whole series|all chapters|auto[- ]?renew)\b/i;
   var BUY = /\b(unlock|buy|purchase)\b|\bread (now )?for\b/i;
   var SIGN_IN = /\b(log ?in|sign ?in|register|sign ?up)\b/i;
   var BAD_HREF = /\/(coins?|coin-shop|wallet|shop|store|login|signin|sign-in|register|signup|account|premium|subscribe)\b/i;
@@ -30,13 +37,22 @@
   function bodyText() { return document.body ? document.body.innerText : ""; }
   function count(re, t) { var g = new RegExp(re.source, "gi"); return (t.match(g) || []).length; }
 
+  // Whether a button label reads as buying exactly one chapter with coins.
+  function eligible(t) {
+    return !!t && t.length <= 80 && BUY.test(t) &&
+      !MONEY.test(t) && !NOT_ONE_CHAPTER.test(t) && !SIGN_IN.test(t) && !MULTI.test(t) && !PACK.test(t);
+  }
+  // Whether a dialog's whole text is safe to confirm.
+  function dialogOk(t) {
+    return !MONEY.test(t) && !MULTI.test(t) && !PACK.test(t) && !BULK_DIALOG.test(t);
+  }
+
   function candidates() {
     var out = [];
     document.querySelectorAll("button,a,[role=button],input[type=submit],input[type=button]").forEach(function (e) {
       if (!vis(e)) return;
       var t = label(e);
-      if (!t || t.length > 80 || !BUY.test(t)) return;
-      if (MONEY.test(t) || NOT_ONE_CHAPTER.test(t) || SIGN_IN.test(t)) return;
+      if (!eligible(t)) return;
       var href = e.tagName === "A" ? (e.getAttribute("href") || "") : "";
       if (href && href !== "#" && !/^javascript:/i.test(href)) {
         try {
@@ -94,11 +110,12 @@
   function confirmInDialog() {
     var ds = dialogs();
     for (var i = 0; i < ds.length; i++) {
+      if (!dialogOk(label(ds[i]))) continue;
       var bs = ds[i].querySelectorAll("button,a,[role=button],input[type=submit],input[type=button]");
       for (var j = 0; j < bs.length; j++) {
         var b = bs[j], t = label(b);
         if (!vis(b) || !t || t.length > 60) continue;
-        if (/\b(cancel|no|close|back|later)\b/i.test(t) || MONEY.test(t) || NOT_ONE_CHAPTER.test(t) || SIGN_IN.test(t)) continue;
+        if (/\b(cancel|no|close|back|later)\b/i.test(t) || MONEY.test(t) || NOT_ONE_CHAPTER.test(t) || SIGN_IN.test(t) || MULTI.test(t) || PACK.test(t)) continue;
         if (/\b(confirm|yes|unlock|buy|purchase|ok|okay|continue|spend|proceed|use)\b/i.test(t)) { b.click(); return t; }
       }
     }
@@ -186,24 +203,44 @@
     el.dispatchEvent(new FocusEvent("blur"));
     el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
   }
-  window.__rzLogin = function (step, user, pass) {
+  // The site's own host or a subdomain of it ("www." dropped). The saved
+  // password only ever goes there: never to a "Sign in with Google/Discord"
+  // page, a link someone posted in the comments, or a form posting elsewhere.
+  function sameSite(h, site) {
+    if (!h || !site) return false;
+    h = h.toLowerCase(); var base = site.toLowerCase().replace(/^www\./, "");
+    return h === base || h === "www." + base || h.slice(-(base.length + 1)) === "." + base;
+  }
+  function hostOf(href) { try { return new URL(href, location.href).hostname; } catch (e) { return null; } }
+
+  window.__rzLogin = function (step, user, pass, site) {
     if (step === "open") {
-      if (passwordField()) return "form";
+      site = user; // open takes only the site host
+      if (passwordField()) return sameSite(location.hostname, site) ? "form" : "offsite";
       var els = Array.prototype.filter.call(document.querySelectorAll("a,button,[role=button]"), function (e) {
-        var t = label(e); return vis(e) && t.length < 40 && /\b(log ?in|sign ?in)\b/i.test(t);
+        var t = label(e);
+        return vis(e) && t.length < 40 && /\b(log ?in|sign ?in)\b/i.test(t) && !/\bwith\b/i.test(t);
       });
+      var own = [];
       for (var i = 0; i < els.length; i++) {
         var h = els[i].tagName === "A" ? els[i].getAttribute("href") : null;
-        if (h && h.charAt(0) !== "#" && !/^javascript:/i.test(h)) { location.href = els[i].href; return "nav"; }
+        if (h && h.charAt(0) !== "#" && !/^javascript:/i.test(h)) {
+          if (sameSite(hostOf(h), site)) { location.href = els[i].href; return "nav"; }
+          continue; // a sign-in link to another site
+        }
+        own.push(els[i]);
       }
-      if (els[0]) { els[0].click(); return "click"; }
+      if (own[0]) { own[0].click(); return "click"; }
       return "none";
     }
     if (step === "form") return passwordField() ? "ready" : null;
     if (step === "submit") {
       var pw = passwordField();
       if (!pw) return "noform";
-      var scope = pw.form || pw.closest("form") || document;
+      if (!sameSite(location.hostname, site)) return "offsite";
+      var form = pw.form || pw.closest("form");
+      if (form && form.getAttribute("action") && !sameSite(hostOf(form.getAttribute("action")), site)) return "offsite";
+      var scope = form || document;
       if (scope.querySelector(CAPTCHA) || document.querySelector(CAPTCHA)) return "captcha";
       var inputs = Array.prototype.filter.call(scope.querySelectorAll("input"), function (i) {
         return vis(i) && i !== pw && /^(text|email|tel|)$/i.test(i.type || "");
@@ -220,8 +257,10 @@
       return "submitted";
     }
     if (step === "done") return passwordField() ? null : "done";
-    // What the site said after the submit (an error under the form, a toast),
-    // so a refused sign-in is logged with its reason. "-" when nothing shows.
+    // What KIND of thing the site said after the submit (an error under the
+    // form, a toast), so a refused sign-in is logged with its reason. Never
+    // the text itself: it can carry the account's email or name. "-" when
+    // nothing shows.
     if (step === "said") {
       var seen = [];
       Array.prototype.forEach.call(document.querySelectorAll(
@@ -229,9 +268,21 @@
         var t = vis(e) ? (e.innerText || "").replace(/\s+/g, " ").trim() : "";
         if (t && t.length <= 160 && seen.indexOf(t) < 0) seen.push(t);
       });
-      return seen.join(" / ").slice(0, 200) || "-";
+      return seen.length ? saidKind(seen.join(" / ")) : "-";
     }
     return null;
   };
+  // A fixed label for a message the site showed after a sign-in.
+  function saidKind(t) {
+    if (/invalid|incorrect|wrong|does ?n[o']t match|not match|not found|no account/i.test(t)) return "wrong login";
+    if (/too many|rate limit|try again later|temporarily|locked/i.test(t)) return "too many attempts";
+    if (/verif|confirm your|activate/i.test(t)) return "account needs verification";
+    if (/captcha|robot|human/i.test(t)) return "captcha";
+    if (/unauthori[sz]ed|forbidden|\b40[13]\b/i.test(t)) return "unauthorized";
+    return "other message (" + t.length + " chars)";
+  }
+
+  // For the tests in autobuy.test.mjs; the page gains nothing from these.
+  window.__rzAutoBuyRules = { eligible: eligible, dialogOk: dialogOk, sameSite: sameSite, saidKind: saidKind };
   return true;
 })();

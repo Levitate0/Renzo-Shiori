@@ -515,6 +515,13 @@ public class SiteAuthService
     /// the redirect would turn the login POST into a GET and drop the
     /// credentials (Violet Scans, 2026-09-28 onwards).
     /// </summary>
+    /// <summary>Whether <paramref name="host"/> is the base host of an installed source.</summary>
+    internal static bool IsKnownSiteHost(string host, IEnumerable<Uri> installedBaseUrls)
+    {
+        string h = SourceHostsService.Normalize(host);
+        return installedBaseUrls.Any(u => SourceHostsService.Normalize(u.Host) == h);
+    }
+
     private async Task FollowSiteMoveAsync(string provider, CoinSiteDefinition def, CancellationToken token)
     {
         try
@@ -530,6 +537,18 @@ public class SiteAuthService
             if (!resp.IsSuccessStatusCode || string.IsNullOrEmpty(landed) ||
                 SourceHostsService.Normalize(landed) == SourceHostsService.Normalize(def.Domain))
                 return;
+            // Only to a host an installed extension already uses. A dead or
+            // lapsed domain redirects to parking pages and "we moved" notices
+            // too, and the saved password would be posted there (review
+            // finding 5, 2026-11-28). A real move reaches us through the
+            // extension's update as well (OnSourceMovedAsync).
+            IEnumerable<Uri> known = _services.GetService<SourceHostsService>()?.AllCurrent().Values ?? [];
+            if (!IsKnownSiteHost(landed, known))
+            {
+                _logger.LogWarning("Site login {Provider}: {Old} redirects to {New}, which no installed extension uses; not signing in there.",
+                    provider, def.Domain, landed);
+                return;
+            }
             string old = def.Domain;
             CoinSiteRegistry.RebaseTo(def, landed.ToLowerInvariant());
             _registry.SaveLocal(def);

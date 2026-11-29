@@ -88,6 +88,13 @@ object SidecarPageScript {
         try {
             val w = ref.get() ?: throw IllegalStateException("WebView could not be created")
             for (step in steps) {
+                // Conditional step: only when an earlier step returned the given
+                // value (a cookie sync only after the sign-in was accepted).
+                val ifStep = step.str("ifStep")?.toIntOrNull()
+                if (ifStep != null && unquote(results.getOrNull(ifStep)) != step.str("ifResult")) {
+                    results += "skipped"
+                    continue
+                }
                 when (step.str("action")) {
                     "clearSiteCookies" -> { results += clearSiteCookies(url); continue }
                     "syncSiteCookiesToJar" -> { results += syncSiteCookiesToJar(url); continue }
@@ -121,6 +128,12 @@ object SidecarPageScript {
     }
 
     private val CF_COOKIES = listOf("cf_clearance", "__cf_bm")
+
+    /** evaluateJavascript hands a returned string back JSON-quoted. */
+    private fun unquote(v: String?): String? =
+        if (v != null && v.length >= 2 && v.startsWith('"') && v.endsWith('"'))
+            runCatching { kotlinx.serialization.json.Json.decodeFromString<String>(v) }.getOrDefault(v)
+        else v
 
     /**
      * Drops Chromium's cookies for the page's site (its domain and every

@@ -152,6 +152,11 @@ jobs:
         # Which routes skip sign-in, and the 18+ tag list matching the web copy.
         run: dotnet test RenzoBackend.Tests/RenzoBackend.Tests.csproj -c Release
 
+      - name: Test auto-buy page script
+        # Which buttons and dialogs auto-buy may click, and where a saved
+        # password may be typed.
+        run: node --test RenzoBackend/Services/Reader/AutoBuy/autobuy.test.mjs
+
       - name: Publish backend (linux-x64)
         # --self-contained false on purpose: the image installs
         # aspnetcore-runtime-8.0, so bundling a second runtime only inflates
