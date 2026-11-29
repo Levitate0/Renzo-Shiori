@@ -127,7 +127,7 @@ public class ReadStateService
     /// via RenzoJsonService, preventing lost updates with concurrent
     /// SeriesStateService writes.
     /// </summary>
-    public void SetReadState(string username, Guid userId, Guid seriesId, string filename, string? deviceid, string? devicename, string seriesStoragePath, decimal chapterNumber, int lastReadPage, int totalPages, bool updateLower = true)
+    public void SetReadState(string username, Guid userId, Guid seriesId, string filename, string? deviceid, string? devicename, string seriesStoragePath, decimal chapterNumber, int lastReadPage, int totalPages, bool updateLower = true, bool completeAtEnd = true)
     {
         var states = GetSeriesReadStates(username, seriesStoragePath);
         (bool update, ChapterReadState chapterState) = GetOrCreateChapterState(states, chapterNumber);
@@ -146,7 +146,7 @@ public class ReadStateService
                 // Completion is sticky against progress moving backward: reading to
                 // the end completes a chapter, but scrolling back (a lower progress)
                 // must not un-complete it. Only the explicit mark toggle un-reads.
-                chapterState.IsCompleted = chapterState.IsCompleted || lastReadPage >= totalPages;
+                chapterState.IsCompleted = chapterState.IsCompleted || (completeAtEnd && lastReadPage >= totalPages);
                 chapterState.LastReadDeviceId = deviceid ?? "";
                 chapterState.LastReadDeviceName = string.IsNullOrEmpty(devicename) ? "Renzo Shiori" : devicename;
                 chapterState.LastReadFilename = filename;

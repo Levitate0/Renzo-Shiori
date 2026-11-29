@@ -36,8 +36,9 @@ export const readerService = {
     return formatThumbnailUrl(`/api/reader/page?seriesId=${seriesId}&filename=${encodeFilename(filename)}&page=${page}`);
   },
 
-  async setProgress(seriesId: string, chapterNumber: number, lastReadPage: number, totalPages: number, filename?: string): Promise<void> {
-    return apiClient.post<void>('/api/reader/progress', { seriesId, chapterNumber, lastReadPage, totalPages, filename });
+  /** autoComplete false = reaching the last page doesn't mark the chapter read (the reader setting). */
+  async setProgress(seriesId: string, chapterNumber: number, lastReadPage: number, totalPages: number, filename?: string, autoComplete = true): Promise<void> {
+    return apiClient.post<void>('/api/reader/progress', { seriesId, chapterNumber, lastReadPage, totalPages, filename, autoComplete });
   },
 
   async markChapters(seriesId: string, chapterNumbers: number[], read: boolean): Promise<void> {

@@ -1062,7 +1062,9 @@ function ReaderInner() {
         : c),
     });
     if (settings.autoMarkRead && atEnd) markedReadRef.current.add(chapNum);
-    void readerService.setProgress(seriesId, chapNum, page1, total, filename ?? undefined)
+    // The setting travels with it: the server used to complete the chapter at
+    // the last page whatever it said (review finding 52).
+    void readerService.setProgress(seriesId, chapNum, page1, total, filename ?? undefined, settings.autoMarkRead)
       .catch(() => { /* transient */ });
   }, [isPreview, seriesId, settings.autoMarkRead]);
 
@@ -1070,8 +1072,12 @@ function ReaderInner() {
   // screen (index === pageCount), which isn't a real page.
   useEffect(() => {
     if (isContinuous || currentPage >= pageCount) return;
-    reportProgressFor(chapterNumber, streaming ? null : chapter?.filename ?? null, currentPage, pageCount);
-  }, [isContinuous, currentPage, chapterNumber, chapter, pageCount, reportProgressFor, streaming]);
+    // Double page: the right-hand page of the spread, as Hub reports it. The
+    // left one never reached the last page of an even-length chapter, so it
+    // was never marked read (review finding 51).
+    const shown = resolvedMode === "double" ? Math.min(currentPage + 1, pageCount - 1) : currentPage;
+    reportProgressFor(chapterNumber, streaming ? null : chapter?.filename ?? null, shown, pageCount);
+  }, [isContinuous, currentPage, chapterNumber, chapter, pageCount, reportProgressFor, streaming, resolvedMode]);
 
   // Continuous: report against whichever appended chapter is on screen.
   useEffect(() => {

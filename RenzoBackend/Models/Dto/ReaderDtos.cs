@@ -111,6 +111,15 @@ public class ReaderProgressRequestDto
 
     [JsonPropertyName("totalPages")]
     public int TotalPages { get; set; }
+
+    /// <summary>
+    /// False when the reader's "mark read on last page" is off: reaching the
+    /// end then records the position without completing the chapter. The
+    /// server completed it regardless (review finding 52). Absent = true, for
+    /// clients that don't send it.
+    /// </summary>
+    [JsonPropertyName("autoComplete")]
+    public bool? AutoComplete { get; set; }
 }
 
 public class ReaderMarkRequestDto
