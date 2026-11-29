@@ -185,6 +185,7 @@ namespace RenzoBackend.Data
         public DbSet<SiteCredentialEntity> SiteCredentials { get; set; }
         public DbSet<RefreshSessionEntity> RefreshSessions { get; set; }
         public DbSet<TvPairingRequestEntity> TvPairingRequests { get; set; }
+        public DbSet<AutoBuyPurchaseEntity> AutoBuyPurchases { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -536,6 +537,12 @@ namespace RenzoBackend.Data
                     .WithMany()
                     .HasForeignKey(s => s.UserId)
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<AutoBuyPurchaseEntity>(entity =>
+            {
+                entity.HasKey(p => p.Id);
+                entity.HasIndex(p => new { p.UserId, p.At });
             });
 
             modelBuilder.Entity<TvPairingRequestEntity>(entity =>

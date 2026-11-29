@@ -50,3 +50,24 @@ test('what the site said is logged as a kind, never its text', () => {
   assert.equal(saidKind('Too many attempts, try again later'), 'too many attempts');
   assert.equal(saidKind('Welcome back, jane@mail.example'), 'other message (31 chars)');
 });
+
+test('only the asked chapter\'s button is pressed (finding 88)', () => {
+  const { forChapter } = window.__rzAutoBuyRules;
+  const c = (t, card) => ({ t, card: card ?? t });
+  const series = [c('Unlock', 'Chapter 12 Unlock'), c('Unlock', 'Chapter 13 Unlock'), c('Unlock', 'Ch. 14 Unlock')];
+  assert.deepEqual(forChapter(series, 13).map((x) => x.card), ['Chapter 13 Unlock']);
+  assert.deepEqual(forChapter(series, 15), []);
+  assert.deepEqual(forChapter([c('Unlock Chapter 13 (30 coins)')], 12), [], 'teaser for another chapter');
+  const own = [c('Unlock with coins', 'Price 30 coins Unlock with coins'), c('Unlock with ticket')];
+  assert.equal(forChapter(own, 12).length, 2, 'a chapter page whose buttons name no chapter');
+  assert.equal(forChapter([c('Unlock Chapter 22.5')], 22.5).length, 1);
+});
+
+test('the per-chapter coin limit holds, and an unknown price never passes (finding 89)', () => {
+  const { overLimit } = window.__rzAutoBuyRules;
+  assert.equal(overLimit(30, 100), null);
+  assert.equal(overLimit(100, 100), null);
+  assert.equal(overLimit(300, 100), 'over-limit');
+  assert.equal(overLimit(null, 100), 'unknown-price');
+  assert.equal(overLimit(30, null), null);
+});

@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using RenzoBackend.Controllers;
 using RenzoBackend.Data;
+using RenzoBackend.Extensions;
 using RenzoBackend.Models;
 using RenzoBackend.Models.Database;
 using RenzoBackend.Models.Dto;
@@ -443,6 +444,74 @@ public class RolesAndMcpAccessTests : IDisposable
         AutoBuyResultDto? r = await AutoBuy().PrecheckAsync(series, 5, owner, default);
         Assert.Equal("unavailable", r?.Reason);
         Assert.Contains("browser", r?.Message);
+    }
+
+    // Review finding 89: nothing bounded how much auto-buy spent in a day.
+    [Fact]
+    public async Task Auto_buy_stops_at_the_owners_daily_limit()
+    {
+        UserEntity owner = AddUser(UserLevel.Owner);
+        var (series, _) = AddSeries(owner.Id, autoBuy: true);
+        var db = Db();
+        for (int i = 0; i < UserPriorityPrefsExtensions.DefaultAutoBuyMaxPerDay; i++)
+            db.AutoBuyPurchases.Add(new AutoBuyPurchaseEntity
+                { Id = Guid.NewGuid(), UserId = owner.Id, SeriesId = series, ChapterNumber = i, Provider = "SiteA", At = DateTime.UtcNow.AddHours(-1) });
+        db.SaveChanges();
+
+        AutoBuyResultDto? r = await AutoBuy().PrecheckAsync(series, 5, owner, default);
+        Assert.Equal("limit", r?.Reason);
+    }
+
+    [Fact]
+    public async Task Yesterdays_purchases_do_not_count_against_today()
+    {
+        UserEntity owner = AddUser(UserLevel.Owner);
+        var (series, _) = AddSeries(owner.Id, autoBuy: true);
+        var db = Db();
+        for (int i = 0; i < UserPriorityPrefsExtensions.DefaultAutoBuyMaxPerDay; i++)
+            db.AutoBuyPurchases.Add(new AutoBuyPurchaseEntity
+                { Id = Guid.NewGuid(), UserId = owner.Id, SeriesId = series, ChapterNumber = i, Provider = "SiteA", At = DateTime.UtcNow.AddHours(-25) });
+        db.SaveChanges();
+
+        AutoBuyResultDto? r = await AutoBuy().PrecheckAsync(series, 5, owner, default);
+        Assert.NotEqual("limit", r?.Reason);
+    }
+
+    // Review finding 88: a free copy of the chapter was opened and its teaser bought.
+    [Fact]
+    public async Task Auto_buy_needs_a_source_that_lists_the_chapter_as_paid()
+    {
+        UserEntity owner = AddUser(UserLevel.Owner);
+        var (series, provider) = AddSeries(owner.Id, autoBuy: true);
+        var db = Db();
+        var p = db.SeriesProviders.Single(x => x.Id == provider);
+        p.Chapters = [new Chapter { Number = 5, Name = "Chapter 5", Url = "https://sitea.example/ch5", IsLocked = false }];
+        db.SaveChanges();
+
+        AutoBuyResultDto? r = await AutoBuy().PrecheckAsync(series, 5, owner, default);
+        Assert.Equal("unavailable", r?.Reason);
+        Assert.Contains("paid", r?.Message);
+    }
+
+    // Review finding 104: a refused site password was retried forever in the
+    // background. The services left null would throw if anything past the
+    // check ran.
+    [Fact]
+    public async Task A_refused_site_password_is_not_retried_in_the_background()
+    {
+        UserEntity owner = AddUser(UserLevel.Owner);
+        var cred = new SiteCredentialEntity
+        {
+            Id = Guid.NewGuid(), UserId = owner.Id, Provider = "SiteA", Status = "failed",
+            StatusDetail = "refused", PasswordRejected = true,
+        };
+        var auth = new RenzoBackend.Services.SiteAuth.SiteAuthService(Db(), null!, null!, null!, null!, null!,
+            new ServiceCollection().BuildServiceProvider(), NullLogger<RenzoBackend.Services.SiteAuth.SiteAuthService>.Instance);
+
+        var r = await auth.LoginAsync(cred, default, interactive: false);
+        Assert.False(r.Success);
+        Assert.True(cred.PasswordRejected);
+        Assert.Equal("refused", cred.StatusDetail);
     }
 
     // ---- second pass: peer-Admin takeover by email, invite level race ----

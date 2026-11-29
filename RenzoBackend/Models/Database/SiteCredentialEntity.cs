@@ -29,6 +29,14 @@ public class SiteCredentialEntity
     public string? EncryptedPassword { get; set; }
 
     /// <summary>
+    /// The site refused this password (401/422, or its API said why). Nothing
+    /// in the background tries it again until the owner saves or tests the
+    /// login: each retry is several POSTs, and sites lock or ban accounts
+    /// for that (review finding 104).
+    /// </summary>
+    public bool PasswordRejected { get; set; }
+
+    /// <summary>
     /// Last harvested cookies for this site, DataProtection-encrypted, serialized
     /// as domain-scoped Set-Cookie lines. Re-injected into the jar on startup.
     /// </summary>

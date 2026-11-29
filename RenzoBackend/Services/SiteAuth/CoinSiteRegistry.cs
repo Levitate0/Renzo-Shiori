@@ -386,6 +386,13 @@ public class CoinSiteRegistry
             .ToList();
     }
 
+    /// <summary><paramref name="api"/> when its host is <paramref name="domain"/> or a subdomain of it, else null.</summary>
+    internal static string? SameSiteApi(string? api, string domain) =>
+        api != null && Uri.TryCreate(api, UriKind.Absolute, out Uri? u) && u.Scheme == Uri.UriSchemeHttps
+            && Reader.AutoBuy.ChapterAutoBuyService.IsOnSiteHost(u.Host, domain)
+            ? api
+            : null;
+
     private async Task<CoinSiteDefinition> BuildDefinitionAsync(string provider, string extDir, CancellationToken token)
     {
         // Local confirmed definition wins outright (moved to the site's current
@@ -406,6 +413,11 @@ public class CoinSiteRegistry
             web = await DomainFromSeriesUrlAsync(provider, token).ConfigureAwait(false);
 
         string domain = (web ?? "").Replace("https://", "").Replace("http://", "").TrimEnd('/');
+        // The API host comes from a scan of strings in the extension's code,
+        // and older builds carried other companies' API hosts (review finding
+        // 105). The password is posted there, so only the site's own host or a
+        // subdomain of it is accepted.
+        api = SameSiteApi(api, domain);
         // Prefer the API host for the login POST (that's where these SPAs auth);
         // otherwise the web host.
         string loginBase = api ?? (string.IsNullOrEmpty(domain) ? "" : "https://" + domain);

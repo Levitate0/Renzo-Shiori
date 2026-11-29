@@ -45,7 +45,7 @@ namespace RenzoBackend.Services.Background
         /// source is legitimately minutes — but finite, so a job that will never
         /// finish cannot hold its group's only slot indefinitely.
         /// </summary>
-        private static readonly TimeSpan MaxJobDuration = TimeSpan.FromMinutes(20);
+        internal static readonly TimeSpan MaxJobDuration = TimeSpan.FromMinutes(20);
 
         public JobQueueHostedService(IServiceScopeFactory scopeFactory, ILogger<JobQueueHostedService> logger,
             JobsSettings settings)

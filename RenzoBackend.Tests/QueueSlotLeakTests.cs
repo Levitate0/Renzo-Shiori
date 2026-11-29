@@ -48,3 +48,15 @@ public class QueueSlotLeakTests
         Assert.False(running.ContainsKey("job-1"));
     }
 }
+
+// Review finding 90: a catalogue refresh paged until the job deadline killed
+// it, so it never saved. It must stop paging with time left to save.
+public class CatalogueRefreshBudgetTests
+{
+    [Fact]
+    public void Paging_stops_well_before_the_job_deadline()
+    {
+        Assert.True(RenzoBackend.Services.Series.SeriesCommandService.PagingBudget
+                    <= JobQueueHostedService.MaxJobDuration / 2);
+    }
+}

@@ -55,6 +55,27 @@ public static class UserPriorityPrefsExtensions
     public static bool GetAutoBuyPaidChapters(this UserEntity user)
         => Parse(user.Preferences)?[AutoBuyKey]?.GetValue<bool?>() ?? false;
 
+    public const string AutoBuyMaxCoinsKey = "autoBuyMaxCoins";
+    public const string AutoBuyMaxPerDayKey = "autoBuyMaxPerDay";
+    public const int DefaultAutoBuyMaxCoins = 100;
+    public const int DefaultAutoBuyMaxPerDay = 20;
+
+    /// <summary>Most coins auto-buy may spend on one chapter (finding 89). Defaults to 100.</summary>
+    public static int GetAutoBuyMaxCoins(this UserEntity user) => PositiveInt(user.Preferences, AutoBuyMaxCoinsKey, DefaultAutoBuyMaxCoins);
+
+    /// <summary>Most chapters auto-buy may buy in 24 hours (finding 89). Defaults to 20.</summary>
+    public static int GetAutoBuyMaxPerDay(this UserEntity user) => PositiveInt(user.Preferences, AutoBuyMaxPerDayKey, DefaultAutoBuyMaxPerDay);
+
+    private static int PositiveInt(string? json, string key, int fallback)
+    {
+        try
+        {
+            int? v = Parse(json)?[key]?.GetValue<int?>();
+            return v is > 0 ? v.Value : fallback;
+        }
+        catch (Exception) { return fallback; } // a string or a fraction stored by hand
+    }
+
     private static JsonNode? Parse(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))

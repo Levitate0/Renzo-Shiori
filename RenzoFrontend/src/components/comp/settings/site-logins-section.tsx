@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/contexts/auth-context";
 import { userService } from "@/lib/api/services/userService";
-import { mergeAutoBuyPref, parseAutoBuyPref } from "@/lib/utils/autobuy-prefs";
+import { mergeAutoBuyPref, parseAutoBuyLimit, parseAutoBuyPref, type AutoBuyLimitKey } from "@/lib/utils/autobuy-prefs";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -52,6 +52,18 @@ export function SiteLoginsSection() {
       toast.error("Couldn't save the auto-buy setting");
     } finally {
       setSavingAutoBuy(false);
+    }
+  };
+
+  // Spending limits (the server refuses past them; an unknown price never passes).
+  const saveLimit = async (key: AutoBuyLimitKey, raw: string) => {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n === parseAutoBuyLimit(user?.preferences, key)) return;
+    try {
+      await userService.updateMe({ preferences: JSON.stringify({ [key]: n }) });
+      await refreshAuth();
+    } catch {
+      toast.error("Couldn't save the auto-buy limit");
     }
   };
 
@@ -144,6 +156,29 @@ export function SiteLoginsSection() {
           disabled={savingAutoBuy || !user}
           onCheckedChange={(v) => void toggleAutoBuy(v)}
         />
+      </div>
+      <div className="grid grid-cols-1 gap-3 rounded-lg border border-border/60 bg-muted/20 p-3 sm:grid-cols-2">
+        {([
+          ["autoBuyMaxCoins", "Most coins per chapter", "A chapter that costs more, or whose price can't be read, is left for you to buy."],
+          ["autoBuyMaxPerDay", "Most chapters per day", "Counted over the last 24 hours, including buys the site didn't confirm."],
+        ] as const).map(([key, title, help]) => (
+          <div key={key} className="min-w-0">
+            <Label htmlFor={key} className="text-sm font-medium">{title}</Label>
+            <Input
+              id={key}
+              key={`${key}-${parseAutoBuyLimit(user?.preferences, key)}`}
+              type="number"
+              min={1}
+              inputMode="numeric"
+              className="mt-1 h-8 w-28"
+              defaultValue={parseAutoBuyLimit(user?.preferences, key)}
+              disabled={!user}
+              onBlur={(e) => void saveLimit(key, e.currentTarget.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            />
+            <p className="mt-1 text-xs text-muted-foreground">{help}</p>
+          </div>
+        ))}
       </div>
 
       {/* Existing logins */}

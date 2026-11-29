@@ -27,3 +27,16 @@ export function mergeAutoBuyPref(existingJson: string | null | undefined, enable
   }
   return JSON.stringify({ ...base, autoBuyPaidChapters: enabled });
 }
+
+/** Auto-buy's limits, as the server reads them (UserPriorityPrefsExtensions). */
+export const AUTO_BUY_LIMIT_DEFAULTS = { autoBuyMaxCoins: 100, autoBuyMaxPerDay: 20 } as const;
+export type AutoBuyLimitKey = keyof typeof AUTO_BUY_LIMIT_DEFAULTS;
+
+export function parseAutoBuyLimit(json: string | null | undefined, key: AutoBuyLimitKey): number {
+  try {
+    const v = json ? (JSON.parse(json) as Record<string, unknown>)[key] : undefined;
+    return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : AUTO_BUY_LIMIT_DEFAULTS[key];
+  } catch {
+    return AUTO_BUY_LIMIT_DEFAULTS[key];
+  }
+}

@@ -75,7 +75,7 @@ public class ChapterAutoBuyService
 
     /// <summary>What a purchase needs once the checks pass.</summary>
     private sealed record Plan(SeriesEntity Series, Guid OwnerId, SeriesProviderEntity Source, Chapter Chapter,
-        SiteCredentialEntity? Cred, SidecarProcessManager Sidecar);
+        SiteCredentialEntity? Cred, SidecarProcessManager Sidecar, Guid SpenderId, int MaxCoins);
 
     /// <summary>
     /// The answer that needs no browser, or null when there is a purchase to try:
@@ -103,7 +103,7 @@ public class ChapterAutoBuyService
             return Fail("unavailable", "Another chapter is being bought right now. Try again in a moment.", plan.Source.Provider);
         try
         {
-            AutoBuyResultDto result = await BuyAsync(plan.Sidecar, seriesId, chapterNumber, plan.OwnerId, plan.Source.Provider, plan.Chapter.Url!, plan.Cred, dryRun, token)
+            AutoBuyResultDto result = await BuyAsync(plan, seriesId, chapterNumber, plan.Source.Provider, plan.Chapter.Url!, dryRun, token)
                 .ConfigureAwait(false);
             _logger.LogInformation("Auto-buy {Series} ch {Chapter} on {Provider}: {Status} {Reason}{Login}",
                 plan.Series.Title, chapterNumber, plan.Source.Provider, result.Status, result.Reason ?? "",
@@ -152,17 +152,39 @@ public class ChapterAutoBuyService
         if (!dryRun && RecentFailures.TryGetValue((seriesId, chapterNumber), out var recent) && DateTime.UtcNow - recent.At < FailureMemory)
             return (recent.Result, null);
 
+        // The owner's limits (finding 89): purchases per 24 hours, counted in
+        // the database so a restart doesn't reset them, and coins per chapter
+        // (checked by the page script before it presses anything).
+        int maxPerDay = owner?.GetAutoBuyMaxPerDay() ?? UserPriorityPrefsExtensions.DefaultAutoBuyMaxPerDay;
+        int maxCoins = owner?.GetAutoBuyMaxCoins() ?? UserPriorityPrefsExtensions.DefaultAutoBuyMaxCoins;
+        if (!dryRun)
+        {
+            DateTime since = DateTime.UtcNow.AddDays(-1);
+            int pressed = await _db.AutoBuyPurchases.AsNoTracking()
+                .CountAsync(b => b.UserId == credUserId && b.At >= since, token).ConfigureAwait(false);
+            if (pressed >= maxPerDay)
+                return (Fail("limit", $"Auto-buy has bought {pressed} chapters in the last 24 hours, which is your daily limit. " +
+                                      "Raise it under Account → Site Logins, or buy this chapter by hand."), null);
+        }
+
         // Sources holding this chapter, paid ones first, then by priority.
         var holders = series.Sources
             .Where(p => !p.IsDisabled && !p.IsUninstalled && !p.IsLocal)
             .Select(p => (p, c: p.Chapters.FirstOrDefault(c => c.Number == chapterNumber && !c.IsDeleted
                                                                && Uri.IsWellFormedUriString(c.Url, UriKind.Absolute))))
             .Where(x => x.c != null)
-            .OrderByDescending(x => x.c!.IsLocked || ModelExtensions.IsLockedChapterName(x.c.Name))
-            .ThenBy(x => x.p.Priority)
             .ToList();
         if (holders.Count == 0)
             return (Remember(seriesId, chapterNumber, Fail("unavailable", "None of this series' sources has a link for this chapter to buy it from.")), null);
+        // Only where a source says the chapter is paid: on a free copy the
+        // only "Unlock" is a teaser for another chapter (finding 88).
+        holders = holders
+            .Where(x => x.c!.IsLocked || ModelExtensions.IsLockedChapterName(x.c.Name))
+            .OrderByDescending(x => x.c!.IsLocked)
+            .ThenBy(x => x.p.Priority)
+            .ToList();
+        if (holders.Count == 0)
+            return (Remember(seriesId, chapterNumber, Fail("unavailable", "No source lists this chapter as paid, so there is nothing to buy.")), null);
 
         List<SiteCredentialEntity> creds = await _db.SiteCredentials.AsNoTracking()
             .Where(c => (c.Status == "ok" || c.Status == "manual_cookie") && c.UserId == credUserId)
@@ -178,28 +200,32 @@ public class ChapterAutoBuyService
         if (_services.GetService(typeof(SidecarProcessManager)) is not SidecarProcessManager sidecar)
             return (Fail("unavailable", "Auto-buy needs the extension host's browser, which isn't running.", pick.p.Provider), null);
 
-        return (null, new Plan(series, ownerId, pick.p, pick.c!, pick.cred, sidecar));
+        return (null, new Plan(series, ownerId, pick.p, pick.c!, pick.cred, sidecar, credUserId, maxCoins));
     }
 
-    private async Task<AutoBuyResultDto> BuyAsync(SidecarProcessManager sidecar, Guid seriesId, decimal chapterNumber, Guid ownerId,
-        string site, string url, SiteCredentialEntity? cred, bool dryRun, CancellationToken token)
+    private async Task<AutoBuyResultDto> BuyAsync(Plan plan, Guid seriesId, decimal chapterNumber,
+        string site, string url, bool dryRun, CancellationToken token)
     {
         var login = new StrongBox<string?>();
-        AutoBuyResultDto result = await BuyCoreAsync(sidecar, seriesId, chapterNumber, ownerId, site, url, cred, dryRun, login, token).ConfigureAwait(false);
+        AutoBuyResultDto result = await BuyCoreAsync(plan, seriesId, chapterNumber, site, url, dryRun, login, token).ConfigureAwait(false);
         result.LoginOutcome = login.Value;
         return result;
     }
 
-    private async Task<AutoBuyResultDto> BuyCoreAsync(SidecarProcessManager sidecar, Guid seriesId, decimal chapterNumber, Guid ownerId,
-        string site, string url, SiteCredentialEntity? cred, bool dryRun, StrongBox<string?> loginOutcome, CancellationToken token)
+    private async Task<AutoBuyResultDto> BuyCoreAsync(Plan plan, Guid seriesId, decimal chapterNumber,
+        string site, string url, bool dryRun, StrongBox<string?> loginOutcome, CancellationToken token)
     {
-        PageRun run = await RunAsync(sidecar, url, login: null, dryRun, token).ConfigureAwait(false);
+        SidecarProcessManager sidecar = plan.Sidecar;
+        Guid ownerId = plan.OwnerId;
+        SiteCredentialEntity? cred = plan.Cred;
+        int maxCoins = plan.MaxCoins;
+        PageRun run = await RunAsync(sidecar, url, chapterNumber, maxCoins, login: null, dryRun, token).ConfigureAwait(false);
 
         // Nothing came back from the page at all: the embedded browser may have
         // stopped running scripts (it did for a whole day, 2026-11-15, and every
         // buy ended "unavailable"). Check it, restart it if so, and try once more.
         if (run.Inspect == null && await sidecar.RecoverBrowserIfWedgedAsync($"auto-buy on {site}", token).ConfigureAwait(false))
-            run = await RunAsync(sidecar, url, login: null, dryRun, token).ConfigureAwait(false);
+            run = await RunAsync(sidecar, url, chapterNumber, maxCoins, login: null, dryRun, token).ConfigureAwait(false);
 
         // Signed out in the browser although the server holds a session: sign
         // the browser in with the saved login, then try once more.
@@ -208,12 +234,15 @@ public class ChapterAutoBuyService
             if (cred == null)
                 return Fail("no-login",
                     $"Renzo Shiori's browser isn't signed in to {site}. Add your {site} login under Settings → Site logins, or paste its cookie there, so chapters can be bought.", site);
+            if (cred.PasswordRejected)
+                return Fail("signed-out",
+                    $"{site} refused your saved password, so Renzo Shiori won't sign in with it again until you save or test the login under Settings → Site logins.", site);
             string? password = _protector.TryDecrypt(cred.EncryptedPassword);
             CoinSiteDefinition? def = await _registry.GetDefinitionAsync(site, token).ConfigureAwait(false);
             if (string.IsNullOrEmpty(password) || string.IsNullOrEmpty(cred.Username) || def is { CaptchaRequired: true })
                 return Fail("signed-out",
                     $"Renzo Shiori's browser isn't signed in to {site}, and {site} needs a person to sign in (a pasted cookie or a captcha), so it can't buy there.", site);
-            run = await RunAsync(sidecar, url, login: (cred.Username, password), dryRun, token).ConfigureAwait(false);
+            run = await RunAsync(sidecar, url, chapterNumber, maxCoins, login: (cred.Username, password), dryRun, token).ConfigureAwait(false);
             loginOutcome.Value = run.LoginOutcome ?? "no form";
             if (run.LoginOutcome is "captcha")
                 return Fail("signed-out", $"{site}'s sign-in form has a captcha, so Renzo Shiori's browser can't sign in to buy this chapter.", site);
@@ -239,8 +268,25 @@ public class ChapterAutoBuyService
                 Message = $"Buttons: [{string.Join(" | ", i.Buttons)}]; signed out: {i.SignedOut}; readable: {i.Readable}; login: {run.LoginOutcome ?? "not needed"}",
             };
 
+        if (i.Clicked)
+        {
+            // Counted whatever comes of it: a press can spend coins without
+            // the page ever confirming.
+            _db.AutoBuyPurchases.Add(new AutoBuyPurchaseEntity
+            {
+                Id = Guid.NewGuid(), UserId = plan.SpenderId, SeriesId = seriesId, ChapterNumber = chapterNumber,
+                Provider = site, Price = i.Price, At = DateTime.UtcNow,
+            });
+            await _db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
         if (!i.Clicked)
         {
+            if (i.Limit == "unknown-price")
+                return Fail("limit", $"Couldn't read this chapter's price on {site}. Auto-buy only buys when it can see the price is within your limit of {maxCoins} coins.", site, null, i.Balance);
+            if (i.Limit == "over-limit")
+                return Fail("limit", $"This chapter costs {i.Price:0.##} coins on {site}, more than your auto-buy limit of {maxCoins}. Raise it under Account → Site Logins, or buy it by hand.",
+                    site, i.Price, i.Balance);
             if (i.SignedOut)
                 return Fail("signed-out", $"Renzo Shiori's browser couldn't sign in to {site} with your saved login, so it can't buy this chapter.", site);
             if (i.Price != null && i.Balance != null && i.Balance < i.Price)
@@ -321,6 +367,8 @@ public class ChapterAutoBuyService
         [JsonPropertyName("price")] public decimal? Price { get; set; }
         [JsonPropertyName("balance")] public decimal? Balance { get; set; }
         [JsonPropertyName("clicked")] public bool Clicked { get; set; }
+        /// <summary>Why the script held back although it would have pressed: "unknown-price" or "over-limit".</summary>
+        [JsonPropertyName("limit")] public string? Limit { get; set; }
     }
 
     private sealed record PageRun(PageInspect? Inspect, bool NoCoins, string? SiteText, bool SignedOutAfter, string? LoginOutcome,
@@ -330,7 +378,7 @@ public class ChapterAutoBuyService
 
     private static SidecarClient.PageScriptStep Ready() => BrowserSignIn.Ready();
 
-    private static async Task<PageRun> RunAsync(SidecarProcessManager sidecar, string url, (string User, string Pass)? login, bool dryRun, CancellationToken token)
+    private static async Task<PageRun> RunAsync(SidecarProcessManager sidecar, string url, decimal chapterNumber, int maxCoins, (string User, string Pass)? login, bool dryRun, CancellationToken token)
     {
         var steps = new List<SidecarClient.PageScriptStep>();
         int inspectAt;
@@ -344,7 +392,9 @@ public class ChapterAutoBuyService
         steps.Add(new("", 2_000));
         steps.Add(new(Call("__rzStep", "settle"), 12_000, 500));
         inspectAt = steps.Count;
-        steps.Add(new(Call("__rzStep", "inspect", dryRun), 1_000, 200));
+        // The chapter number goes in so the script presses only this chapter's
+        // button, not the first "Unlock" on a page listing several (finding 88).
+        steps.Add(new(Call("__rzStep", "inspect", dryRun, chapterNumber, maxCoins), 1_000, 200));
         if (!dryRun)
         {
             steps.Add(new(Call("__rzStep", "confirm"), 8_000));

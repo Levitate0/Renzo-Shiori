@@ -70,3 +70,24 @@ public class SiteMoveFollowTests
         Assert.Equal((HttpMethod.Get, new Uri("https://elsewhere.example/home"), false), inner.Seen[1]);
     }
 }
+
+// Review finding 105: the login POST host could come from any URL string in
+// the extension's code.
+public class ScannedApiHostTests
+{
+    [Fact]
+    public void The_sites_own_api_host_is_kept()
+    {
+        Assert.Equal("https://vapi.ezmanga.org/api/v1", CoinSiteRegistry.SameSiteApi("https://vapi.ezmanga.org/api/v1", "ezmanga.org"));
+        Assert.Equal("https://api.site.example", CoinSiteRegistry.SameSiteApi("https://api.site.example", "www.site.example"));
+    }
+
+    [Fact]
+    public void Another_companys_or_a_plain_http_host_is_dropped()
+    {
+        Assert.Null(CoinSiteRegistry.SameSiteApi("https://api.unrelated-analytics.example/v2", "ezmanga.org"));
+        Assert.Null(CoinSiteRegistry.SameSiteApi("http://vapi.ezmanga.org", "ezmanga.org"));
+        Assert.Null(CoinSiteRegistry.SameSiteApi("https://ezmanga.org.evil.io", "ezmanga.org"));
+        Assert.Null(CoinSiteRegistry.SameSiteApi(null, "ezmanga.org"));
+    }
+}

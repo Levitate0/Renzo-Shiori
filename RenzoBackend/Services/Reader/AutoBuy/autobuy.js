@@ -64,10 +64,38 @@
       if (/coin|point|\d/i.test(t)) score += 3;
       if (/chapter|episode/i.test(t)) score += 2;
       if (e.tagName !== "A") score += 1;
-      out.push({ e: e, t: t, score: score });
+      out.push({ e: e, t: t, score: score, card: cardText(e) });
     });
     out.sort(function (a, b) { return b.score - a.score; });
     return out;
+  }
+
+  // The button's label with the text of the small card around it.
+  function cardText(e) {
+    var box = e, best = label(e);
+    for (var i = 0; i < 4 && box.parentElement; i++) {
+      box = box.parentElement;
+      var t = label(box);
+      if (t.length > 300) break;
+      best = t;
+    }
+    return best;
+  }
+  function chapterNums(t) {
+    var out = [], re = /\b(?:chapter|chap|ch|episode|ep)\.?\s*#?\s*(\d+(?:\.\d+)?)/gi, m;
+    while ((m = re.exec(t))) out.push(parseFloat(m[1]));
+    return out;
+  }
+  // Only the button for chapter n. When any button's card names a chapter
+  // (a series page lists an "Unlock" per chapter; a free chapter can carry a
+  // teaser for the next one), only one naming n may be pressed. A page whose
+  // buttons name no chapter is the chapter's own page. The first button on
+  // the page used to be bought (finding 88).
+  function forChapter(cs, n) {
+    if (n == null || isNaN(n)) return cs;
+    var named = cs.map(function (c) { return chapterNums(c.card); });
+    if (!named.some(function (ns) { return ns.length > 0; })) return cs;
+    return cs.filter(function (c, i) { return named[i].indexOf(n) >= 0; });
   }
 
   function priceFor(c) {
@@ -122,22 +150,32 @@
     return null;
   }
 
-  window.__rzStep = function (step, dry) {
+  // Whether the owner's per-chapter limit lets a buy at this price go ahead:
+  // null when it may, else why not. An unknown price never passes (finding 89).
+  function overLimit(price, max) {
+    if (max == null) return null;
+    if (price == null || isNaN(price)) return "unknown-price";
+    return price > max ? "over-limit" : null;
+  }
+
+  window.__rzStep = function (step, dry, chapter, maxCoins) {
     var s = load();
     if (step === "inspect") {
-      var cs = candidates(), best = cs[0] || null, t = bodyText();
+      var all = candidates(), cs = forChapter(all, chapter == null ? null : parseFloat(chapter));
+      var best = cs[0] || null, t = bodyText();
       var r = {
         url: location.href,
         // Images alone prove nothing while a buy button is up (covers, ads).
-        readable: cs.length === 0 && readable(),
+        readable: all.length === 0 && readable(),
         signedOut: SIGNED_OUT.test(t),
         buttons: cs.slice(0, 4).map(function (c) { return c.t; }),
         price: priceFor(best),
         balance: balance(),
         clicked: false
       };
-      if (!dry && !r.signedOut && best &&
-          !(r.price != null && r.balance != null && r.balance < r.price)) {
+      var lowBalance = r.price != null && r.balance != null && r.balance < r.price;
+      if (!r.signedOut && best && !lowBalance) r.limit = overLimit(r.price, maxCoins == null ? null : parseFloat(maxCoins));
+      if (!dry && !r.signedOut && best && !lowBalance && !r.limit) {
         window.confirm = function () { return true; };
         window.alert = function () { };
         s = { clicked: true, button: best.t, noCoins: count(NO_COINS, t), signedOut: count(SIGNED_OUT, t) };
@@ -283,6 +321,6 @@
   }
 
   // For the tests in autobuy.test.mjs; the page gains nothing from these.
-  window.__rzAutoBuyRules = { eligible: eligible, dialogOk: dialogOk, sameSite: sameSite, saidKind: saidKind };
+  window.__rzAutoBuyRules = { eligible: eligible, dialogOk: dialogOk, sameSite: sameSite, saidKind: saidKind, forChapter: forChapter, overLimit: overLimit };
   return true;
 })();

@@ -30,6 +30,9 @@ namespace RenzoBackend.Services.Series
     /// </summary>
     public class SeriesCommandService
     {
+    /// <summary>How long a catalogue refresh pages before it saves; half the 20-minute job deadline.</summary>
+    internal static readonly TimeSpan PagingBudget = TimeSpan.FromMinutes(10);
+
         private readonly AppDbContext _db;
         private readonly SettingsService _settings;
         private readonly UserContentPreferencesService _contentPrefs;
@@ -454,6 +457,14 @@ namespace RenzoBackend.Services.Series
                 // source doesn't sit nearly empty until the next scheduled runs.
                 const int FirstRunPages = 3;
                 bool hasNext = true;
+                // Stop paging with time left to save. The job is cancelled at
+                // MaxJobDuration (20 min) and saves only after the loop, so a
+                // source that fell behind used to be cut off with nothing stored
+                // and start again at page 1 every run, forever (Manga Ball,
+                // AllManga, Lunar Manga: ~600 starts, 0 completes in 14 days;
+                // review finding 90). Saving what was walked lets the next run
+                // meet it and stop.
+                DateTime stopPagingAt = DateTime.UtcNow + PagingBudget;
                 _logger.LogInformation("Updating {listing} Series from Provider {provider}...", useLatest ? "Latest" : "Popular", provider);
                 do
                 {
@@ -533,7 +544,9 @@ namespace RenzoBackend.Services.Series
                     // Established latest-capable sources page until they hit known
                     // territory; popular-fallback sources take one page per run;
                     // a source's very first run walks up to FirstRunPages pages.
-                } while (!upToDate && hasNext && (neverDone ? page <= FirstRunPages : useLatest));
+                } while (!upToDate && hasNext && (neverDone ? page <= FirstRunPages : useLatest) && DateTime.UtcNow < stopPagingAt);
+                if (!upToDate && hasNext && DateTime.UtcNow >= stopPagingAt)
+                    _logger.LogInformation("Latest Series from {provider}: stopped after {Pages} page(s) to save within the job deadline.", provider, page - 1);
 
                 List<string> ids = newChaps.Keys.ToList();
                 List<LatestSerieEntity> toUpdate = await _db.LatestSeries.Where(a => ids.Contains(a.MihonId)).ToListAsync(token).ConfigureAwait(false);

@@ -190,6 +190,11 @@ public class SiteAuthService
     {
         if (!await MayUseJarAsync(cred.UserId, token).ConfigureAwait(false))
             return NotOwnerResult;
+        // A refused password waits for the owner (finding 104); pressing Test
+        // or saving the login is the owner trying again.
+        if (cred.PasswordRejected && !interactive)
+            return new SiteLoginResult(false, cred.Status, cred.StatusDetail, 0);
+        cred.PasswordRejected = false;
         CoinSiteDefinition? def = await _registry.GetDefinitionAsync(cred.Provider, token).ConfigureAwait(false);
         string? password = _protector.TryDecrypt(cred.EncryptedPassword);
 
@@ -221,13 +226,24 @@ public class SiteAuthService
         // what the real login endpoint said.
         string lastDetail = "No login endpoint responded.";
         int lastWeight = 0;
+        Outcome lastKind = Outcome.NotThere;
         void Note(string detail, Outcome kind)
         {
             if (Weight(kind) >= lastWeight)
             {
                 lastDetail = detail;
                 lastWeight = Weight(kind);
+                lastKind = kind;
             }
+        }
+        SiteLoginResult Refused()
+        {
+            cred.Status = "failed";
+            cred.PasswordRejected = lastKind == Outcome.Rejected;
+            cred.StatusDetail = lastDetail + (cred.PasswordRejected
+                ? " The site refused this password, so Renzo Shiori won't try it again until you save or test this login."
+                : " If it keeps failing, paste a session cookie instead.");
+            return new SiteLoginResult(false, cred.Status, cred.StatusDetail, 0);
         }
         SettingsDto settings = await _settings.GetSettingsAsync(token).ConfigureAwait(false);
         bool flareSolverrReady = settings.FlareSolverrEnabled && !string.IsNullOrWhiteSpace(settings.FlareSolverrUrl);
@@ -409,11 +425,7 @@ public class SiteAuthService
             // existed): drop it and let the remaining candidates, including the
             // real endpoint, be tried.
             if (isConfirmedUrl && !confirmedUrlUnverified)
-            {
-                cred.Status = "failed";
-                cred.StatusDetail = lastDetail + " If it keeps failing, paste a session cookie instead.";
-                return new SiteLoginResult(false, cred.Status, cred.StatusDetail, 0);
-            }
+                return Refused();
             if (isConfirmedUrl && confirmedUrlUnverified)
                 def.Confirmed = false;
         }
@@ -423,9 +435,7 @@ public class SiteAuthService
         if (viaBrowser != null)
             return viaBrowser;
 
-        cred.Status = "failed";
-        cred.StatusDetail = lastDetail + " If it keeps failing, paste a session cookie instead.";
-        return new SiteLoginResult(false, cred.Status, cred.StatusDetail, 0);
+        return Refused();
     }
 
     /// <summary>
