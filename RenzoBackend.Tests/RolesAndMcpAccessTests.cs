@@ -560,6 +560,19 @@ public class RolesAndMcpAccessTests : IDisposable
         Assert.True(await matching.CanMatchAsync(guest.Id, legacy));
     }
 
+    // Review finding 101/102: OPDS reads only tags for the hide-18+ check. The
+    // projection must translate on SQLite (a client-side evaluation throws).
+    [Fact]
+    public async Task Opds_tag_projection_runs_on_sqlite()
+    {
+        var (series, _) = AddSeries(Guid.Empty);
+        var tags = await Db().Series.AsNoTracking().Where(s => s.Id == series)
+            .Select(s => new { s.Id, s.Nsfw, s.Genre, Sources = s.Sources.Select(p => p.Genre).ToList() })
+            .ToListAsync();
+        Assert.Single(tags);
+        Assert.Single(tags[0].Sources);
+    }
+
     // ---- second pass: peer-Admin takeover by email, invite level race ----
 
     [Fact]

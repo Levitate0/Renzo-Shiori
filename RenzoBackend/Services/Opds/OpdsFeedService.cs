@@ -8,6 +8,8 @@ using RenzoBackend.Models.ReadState;
 using RenzoBackend.Services.Images;
 using RenzoBackend.Services.ReadState;
 using RenzoBackend.Services.Settings;
+using RenzoBackend.Models.Dto;
+using RenzoBackend.Services.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Mihon.ExtensionsBridge.Models.Extensions;
 using System.Text;
@@ -29,10 +31,14 @@ public class OpdsFeedService
     private readonly SettingsService _settingsService;
     private readonly IConfiguration _configuration;
 
+    private readonly Settings.UserContentPreferencesService _contentPrefs;
+
     public OpdsFeedService(AppDbContext db, ReadStateService readStateService,
-        ThumbCacheService thumbCache, SettingsService settingsService, IConfiguration configuration)
+        ThumbCacheService thumbCache, SettingsService settingsService, IConfiguration configuration,
+        Settings.UserContentPreferencesService contentPrefs)
     {
         _db = db;
+        _contentPrefs = contentPrefs;
         _readStateService = readStateService;
         _thumbCache = thumbCache;
         _settingsService = settingsService;
@@ -157,10 +163,37 @@ public class OpdsFeedService
     /// Each folder entry gets a thumbnail from a random series within that folder.
     /// The Categories entry is only shown when categories are configured in settings.
     /// </summary>
+    /// <summary>
+    /// The user's hide-18+ setting applied to a feed. OPDS has no "show" toggle,
+    /// so anything but Show hides adult series. Feeds listed every series
+    /// whatever the setting (review finding 101); adult-ness is the same live
+    /// rule as the rest of the server (series flag or any source's tags).
+    /// </summary>
+    private async Task<List<SeriesEntity>> VisibleAsync(UserEntity user, List<SeriesEntity> list, CancellationToken token)
+    {
+        if (list.Count == 0 ||
+            (await _contentPrefs.ForUserAsync(user.Id, token).ConfigureAwait(false)).NsfwVisibility == NsfwVisibility.Show)
+            return list;
+        // Tags only, never the chapter lists (finding 102 is about exactly that
+        // load): the flag, the series' and each source's genres.
+        List<Guid> ids = list.Select(s => s.Id).ToList();
+        var tags = await _db.Series.AsNoTracking().Where(s => ids.Contains(s.Id))
+            .Select(s => new { s.Id, s.Nsfw, s.Genre, Sources = s.Sources.Select(p => p.Genre).ToList() })
+            .ToListAsync(token).ConfigureAwait(false);
+        HashSet<Guid> adult = tags
+            .Where(t => t.Nsfw || AdultContentClassifier.IsAdult(t.Genre) || t.Sources.Any(AdultContentClassifier.IsAdult))
+            .Select(t => t.Id).ToHashSet();
+        return list.Where(s => !adult.Contains(s.Id)).ToList();
+    }
+
+    internal static bool IsAdult(SeriesEntity s) =>
+        s.Nsfw || AdultContentClassifier.IsAdult(s.Genre)
+        || (s.Sources?.Any(src => AdultContentClassifier.IsAdult(src.Genre)) ?? false);
+
     public async Task<string> BuildRootCatalogAsync(UserEntity user, string user_agent, CancellationToken token = default)
     {
-        var allSeries = await _db.Series.Include(a=>a.Sources).AsNoTracking()
-            .Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty).ToListAsync(token);
+        var allSeries = await VisibleAsync(user, await _db.Series.Include(a=>a.Sources).AsNoTracking()
+            .Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty).ToListAsync(token), token);
         var categories = _settingsService.DirectSettings?.Categories ?? [];
         var readingSeries = FilterByReading(allSeries, user.Username);
         var lastSeries = FilterByLast(allSeries);
@@ -229,7 +262,7 @@ public class OpdsFeedService
             .ToListAsync(token);
 
         var sb = RenderHeader(user, id, title, user_agent);
-        List<SeriesEntity> serlist = seriesList;
+        List<SeriesEntity> serlist = await VisibleAsync(user, seriesList, token);
         if (category!=null)
             serlist = FilterByCategory(serlist, category).OrderBy(a => a.Title).ToList();
         if (tag!=null)
@@ -465,7 +498,8 @@ public class OpdsFeedService
             .AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == seriesId, token);
 
-        if (series == null || !Series.SeriesQueryService.CanAccessSeries(series.OwnerId, user.Id, user.Level == Models.Enums.UserLevel.Owner))
+        if (series == null || !Series.SeriesQueryService.CanAccessSeries(series.OwnerId, user.Id, user.Level == Models.Enums.UserLevel.Owner)
+            || (await VisibleAsync(user, [series], token)).Count == 0)
             return BuildErrorFeed("Series not found");
 
         var providers = series.Sources.ToList();
@@ -553,7 +587,7 @@ public class OpdsFeedService
         var settings = _settingsService.DirectSettings;
         string[] categories = settings?.Categories ?? [];
         // Get all series to find thumbnails per category
-        var allSeries = await _db.Series.AsNoTracking().Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty).ToListAsync(token);
+        var allSeries = await VisibleAsync(user, await _db.Series.AsNoTracking().Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty).ToListAsync(token), token);
 
         var sb = RenderHeader(user, "categories", "Categories", user_agent);
 
@@ -574,7 +608,7 @@ public class OpdsFeedService
     public async Task<string> BuildTagsFeedAsync(UserEntity user, string user_agent, CancellationToken token = default)
     {
         // Get all series to find thumbnails per tag
-        var allSeries = await _db.Series.AsNoTracking().Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty).ToListAsync(token);
+        var allSeries = await VisibleAsync(user, await _db.Series.AsNoTracking().Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty).ToListAsync(token), token);
         List<string> allTags = allSeries.SelectMany(a=>a.Genre).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(a=>a).ToList();
         var sb = RenderHeader(user, "tags", "Tags", user_agent);
 
@@ -597,7 +631,7 @@ public class OpdsFeedService
     public async Task<string> BuildSourcesFeedAsync(UserEntity user, string user_agent, CancellationToken token = default)
     {
         // Get all series to find thumbnails per provider
-        var allSeries = await _db.Series.Include(a=>a.Sources).AsNoTracking().Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty).ToListAsync(token);
+        var allSeries = await VisibleAsync(user, await _db.Series.Include(a=>a.Sources).AsNoTracking().Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty).ToListAsync(token), token);
         List<string> allSources = allSeries.SelectMany(a => a.Sources.Where(a=>!string.IsNullOrEmpty(a.Provider)).Select(b=>b.Provider)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(a => a).ToList();
         List<ProviderStorageEntity> provs = await _db.Providers.GroupBy(a=>a.Name).Select(a=>a.First()).ToListAsync(token);
         Dictionary<string, ProviderStorageEntity> provDict = provs.ToDictionary(a => a.Name, a => a);

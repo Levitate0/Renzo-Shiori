@@ -52,3 +52,22 @@ public class AdultFilterParityTests
         throw new DirectoryNotFoundException(child);
     }
 }
+
+// Review finding 101: OPDS listed adult series whatever the user's setting.
+public class OpdsAdultFilterTests
+{
+    [Fact]
+    public void Opds_treats_a_series_as_adult_by_its_flag_or_any_sources_tags()
+    {
+        var clean = new RenzoBackend.Models.Database.SeriesEntity { Title = "a", Genre = ["Romance"] };
+        var flagged = new RenzoBackend.Models.Database.SeriesEntity { Title = "b", Nsfw = true };
+        var bySource = new RenzoBackend.Models.Database.SeriesEntity
+        {
+            Title = "c",
+            Sources = [new RenzoBackend.Models.Database.SeriesProviderEntity { Genre = ["Smut"] }],
+        };
+        Assert.False(RenzoBackend.Services.Opds.OpdsFeedService.IsAdult(clean));
+        Assert.True(RenzoBackend.Services.Opds.OpdsFeedService.IsAdult(flagged));
+        Assert.True(RenzoBackend.Services.Opds.OpdsFeedService.IsAdult(bySource));
+    }
+}
