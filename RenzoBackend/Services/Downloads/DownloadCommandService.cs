@@ -529,7 +529,10 @@ namespace RenzoBackend.Services.Downloads
             float acum = 0;
             int pagesWritten = 0;
             int imagePages = 0;
-            string tempZipPath = Path.Combine(_tempFolder, zipFile);
+            // Prefixed with the source row's id: two series with the same title on
+            // one source (two users following it) wrote the same temp file, and
+            // one recorded a truncated archive as downloaded (review finding 32).
+            string tempZipPath = Path.Combine(_tempFolder, ch.SeriesProviderId.ToString("N") + "-" + zipFile);
             bool breaked = false;
             // Why the page that ended the chapter failed, for SourceHealthService.
             Exception? imageFailure = null;

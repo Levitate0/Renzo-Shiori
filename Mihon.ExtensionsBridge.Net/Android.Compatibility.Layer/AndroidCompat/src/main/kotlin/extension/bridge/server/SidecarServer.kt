@@ -308,16 +308,21 @@ object SidecarServer {
 
     private fun cookiesClear(req: JsonObject): String {
         val store = cookieStore() ?: return """{"ok":true}"""
-        val host = ((req["host"] as? JsonPrimitive)?.content ?: "").trimStart('.')
+        val host = ((req["host"] as? JsonPrimitive)?.content ?: "").trimStart('.').lowercase().removePrefix("www.")
         if (host.isNotEmpty()) {
             try {
                 for (c in store.cookies.toList()) {
-                    val d = (c.domain ?: "").trimStart('.')
-                    if (d.equals(host, true) || host.endsWith(".$d", true)) {
+                    val d = (c.domain ?: "").trimStart('.').lowercase()
+                    // Subdomains too (the site's api. host keeps the session):
+                    // deleting a login used to leave it signed in there, and in
+                    // Chromium (review finding 25).
+                    if (d == host || host.endsWith(".$d") || d.endsWith(".$host")) {
                         try { store.remove(java.net.URI("https://$d/"), c) } catch (_: Throwable) {}
                     }
                 }
             } catch (_: Throwable) { /* best-effort */ }
+            // Chromium's copy as well, or the next page load pushes it back.
+            runCatching { SidecarPageScript.clearSiteCookies("https://$host/") }
         }
         return """{"ok":true}"""
     }

@@ -83,8 +83,12 @@ public class CoinSiteRegistry
     // Field-name hints by login shape, applied when we can only discover the host.
     private static readonly string[] UserFieldGuesses = { "email", "username", "login", "log" };
 
-    private readonly object _lock = new();
-    private Dictionary<string, CoinSiteDefinition> _local = new(StringComparer.OrdinalIgnoreCase);
+    // Process-wide. The registry is per request, and each instance used to load
+    // its own copy of the local file and write that whole copy back, so a long
+    // refresh pass overwrote a login the owner saved meanwhile (review finding
+    // 31). The lock also guards the scan caches below, which were already static.
+    private static readonly object _lock = new();
+    private static Dictionary<string, CoinSiteDefinition> _local = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, (string? web, string? api)> _extractCache = new(StringComparer.OrdinalIgnoreCase);
     private static Dictionary<long, string>? _coinScan;
     private static Dictionary<long, string>? _allScan;
@@ -93,7 +97,7 @@ public class CoinSiteRegistry
     // (Vortex Scans, 2026-10-24) wasn't recognised as a coin site until the
     // next restart.
     private static DateTime _scanStamp;
-    private bool _loaded;
+    private static bool _loaded;
 
     public CoinSiteRegistry(AppDbContext db, ProviderCacheService providerCache, SourceHostsService hosts,
         IConfiguration config, ILogger<CoinSiteRegistry> logger)

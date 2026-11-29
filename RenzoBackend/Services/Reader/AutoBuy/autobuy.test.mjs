@@ -71,3 +71,12 @@ test('the per-chapter coin limit holds, and an unknown price never passes (findi
   assert.equal(overLimit(null, 100), 'unknown-price');
   assert.equal(overLimit(30, null), null);
 });
+
+test('the price is the number next to the coins (finding 30)', () => {
+  const { coinPrice } = window.__rzAutoBuyRules;
+  assert.equal(coinPrice('Unlock Chapter 50 (10 coins)'), 10);
+  assert.equal(coinPrice('Unlock Chapter 5 (30 coins)'), 30);
+  assert.equal(coinPrice('Buy for 1,200 points'), 1200);
+  assert.equal(coinPrice('Coins: 45 Unlock'), 45);
+  assert.equal(coinPrice('Unlock Chapter 12'), null);
+});

@@ -105,7 +105,10 @@ namespace RenzoBackend.Services.Series
                 .ConfigureAwait(false);
             if (unknown == null)
                 return false;
-            
+            // The series lock every chapter-list writer takes (as VerifyIntegrityAsync
+            // does): reading the rows, then saving them back whole, lost a row a
+            // download wrote in between (review finding 34). Callers never hold it.
+            using var held = await Downloads.DownloadCommandService.SeriesLock.LockAsync(unknown.SeriesId.ToString(), token).ConfigureAwait(false);
             Models.Database.SeriesEntity? series = await _db.Series.Include(a => a.Sources)
                 .FirstOrDefaultAsync(a => a.Id == unknown.SeriesId, token).ConfigureAwait(false);
             if (series == null)

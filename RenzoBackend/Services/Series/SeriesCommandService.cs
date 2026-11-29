@@ -1639,6 +1639,10 @@ namespace RenzoBackend.Services.Series
         public async Task<int> DeleteDownloadsAsync(Guid seriesId, IReadOnlyCollection<decimal>? chapterNumbers,
             CancellationToken token = default)
         {
+            // The series lock every chapter-list writer takes (as VerifyIntegrityAsync
+            // does): reading the rows, then saving them back whole, lost a row a
+            // download wrote in between (review finding 34). Callers never hold it.
+            using var held = await DownloadCommandService.SeriesLock.LockAsync(seriesId.ToString(), token).ConfigureAwait(false);
             Models.Database.SeriesEntity? series = await _db.Series.Include(s => s.Sources)
                 .FirstOrDefaultAsync(s => s.Id == seriesId, token).ConfigureAwait(false);
             if (series == null)

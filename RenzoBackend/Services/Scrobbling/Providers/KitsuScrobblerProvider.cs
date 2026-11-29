@@ -60,7 +60,7 @@ public class KitsuScrobblerProvider : IScrobblerProvider
     /// <summary>
     /// Not supported for direct auth providers. Use <see cref="AuthenticateDirectAsync"/> instead.
     /// </summary>
-    public Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state)
+    public Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state, string? requester = null)
         => throw new NotSupportedException("Kitsu uses direct password auth, not OAuth proxy.");
 
     /// <summary>

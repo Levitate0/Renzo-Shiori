@@ -56,7 +56,7 @@ public class ComicVineScrobblerProvider : IScrobblerProvider
         return setting?.Value;
     }
 
-    public Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state)
+    public Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state, string? requester = null)
         => throw new NotSupportedException("ComicVine does not support OAuth.");
 
     public Task<ScrobblerTokenResult> ExchangeCodeAsync(string code, string redirectUri)

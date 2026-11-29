@@ -68,3 +68,21 @@ public class ContentPreferencesWireTests
         Assert.Null(System.Text.Json.JsonSerializer.Deserialize<RenzoBackend.Models.Dto.ContentPreferencesDto>("{}")!.NsfwVisibility);
     }
 }
+
+// Review findings 12/24 on Shiori: any signed-in caller could collect the
+// tokens of a tracker sign-in another user started.
+public class TrackerSignInStateTests
+{
+    [Fact]
+    public void Only_the_user_who_started_a_sign_in_may_collect_it()
+    {
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid();
+        string state = Guid.NewGuid().ToString("N");
+        ScrobblerController.RememberState(state, a);
+        Assert.True(ScrobblerController.StateBelongsTo(state, a));
+        Assert.False(ScrobblerController.StateBelongsTo(state, b));
+        Assert.False(ScrobblerController.StateBelongsTo("never-started", a));
+        Assert.NotEqual(ScrobblerController.RequesterTag(a), ScrobblerController.RequesterTag(b));
+        Assert.DoesNotContain(a.ToString("N"), ScrobblerController.RequesterTag(a));
+    }
+}

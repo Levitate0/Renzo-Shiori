@@ -88,7 +88,7 @@ private static ConcurrentDictionary<string, decimal> _dedupState = new();
     /// <summary>
     /// Not supported for direct auth providers. Use <see cref="AuthenticateDirectAsync"/> instead.
     /// </summary>
-    public Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state)
+    public Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state, string? requester = null)
         => throw new NotSupportedException("MangaDex uses direct personal client auth, not OAuth proxy.");
 
     /// <summary>

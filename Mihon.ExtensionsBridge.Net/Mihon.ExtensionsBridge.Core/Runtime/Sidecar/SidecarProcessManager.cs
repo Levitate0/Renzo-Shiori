@@ -175,9 +175,24 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
                 Directory.CreateDirectory(dataRoot);
                 SidecarSettingsMigration.Run(_folder.AndroidFolder, dataRoot, _logger);
                 await StartProcessAsync(token).ConfigureAwait(false);
-                await WaitHealthyAsync(TimeSpan.FromSeconds(60), token).ConfigureAwait(false);
-                await Client.SetupAsync(dataRoot, tempRoot, token).ConfigureAwait(false);
-                await PushNetworkSettingsAsync(token).ConfigureAwait(false);
+                try
+                {
+                    await WaitHealthyAsync(TimeSpan.FromSeconds(60), token).ConfigureAwait(false);
+                    await Client.SetupAsync(dataRoot, tempRoot, token).ConfigureAwait(false);
+                    await PushNetworkSettingsAsync(token).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // A start that fails after the JVM is up (setup errored, the
+                    // caller cancelled) left it running and holding the port, so
+                    // every later JVM failed to bind and exited: all sources dead
+                    // until the container restarted (review finding 26).
+                    Process? failed = _proc;
+                    _proc = null;
+                    try { if (failed is { HasExited: false }) failed.Kill(entireProcessTree: true); }
+                    catch (Exception e) { _logger.LogWarning(e, "Could not stop the sidecar JVM after a failed start."); }
+                    throw;
+                }
                 int generation = Interlocked.Increment(ref _generation);
                 _ready = true;
                 StartedAt = DateTime.UtcNow;

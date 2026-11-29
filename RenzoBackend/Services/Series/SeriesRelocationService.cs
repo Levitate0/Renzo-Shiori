@@ -75,6 +75,10 @@ public class SeriesRelocationService
 
     public async Task<RelocationResult> RelocateToCategoryAsync(Guid seriesId, string? category, CancellationToken token = default)
     {
+        // The series lock every chapter-list writer takes (as VerifyIntegrityAsync
+        // does): reading the rows, then saving them back whole, lost a row a
+        // download wrote in between (review finding 34). Callers never hold it.
+        using var held = await Downloads.DownloadCommandService.SeriesLock.LockAsync(seriesId.ToString(), token).ConfigureAwait(false);
         SeriesEntity? series = await _db.Series.FirstOrDefaultAsync(s => s.Id == seriesId, token).ConfigureAwait(false);
         if (series == null)
             return new RelocationResult(false, string.Empty, "Series not found");

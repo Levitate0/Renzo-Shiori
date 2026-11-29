@@ -139,21 +139,24 @@ public abstract class ProxyScrobblerProvider : IScrobblerProvider
 
     // ── OAuth Proxy Methods (concrete) ──
 
-    public async Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state)
+    public async Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state, string? requester = null)
     {
-        _proxyHttpClient.DefaultRequestHeaders.Remove("X-Instance-Key");
-        _proxyHttpClient.DefaultRequestHeaders.Add("X-Instance-Key", _instanceKey);
-
+        // Headers on this request only: setting them on the shared client's
+        // defaults let two concurrent sign-ins swap them.
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{_proxyBaseUrl}/api/oauth/{_providerName}/url");
+        request.Headers.Add("X-Instance-Key", _instanceKey);
         // Tell the (now container-hosted) proxy the PUBLIC base URL so the OAuth
         // redirect_uri it registers matches the admin's provider app. Derived from the
         // caller's public request host (passed as redirectUri by ScrobblerController).
-        _proxyHttpClient.DefaultRequestHeaders.Remove("X-Public-Base");
         if (Uri.TryCreate(redirectUri, UriKind.Absolute, out var pubUri))
-            _proxyHttpClient.DefaultRequestHeaders.Add("X-Public-Base", $"{pubUri.Scheme}://{pubUri.Authority}");
+            request.Headers.Add("X-Public-Base", $"{pubUri.Scheme}://{pubUri.Authority}");
+        // Per user, so the broker never hands two of this install's users the
+        // same pending sign-in (review findings 12, 24).
+        if (!string.IsNullOrEmpty(requester))
+            request.Headers.Add("X-Instance-User", requester);
 
         // Proxy generates its own state and redirectUri — no body needed
-        var response = await _proxyHttpClient.PostAsync(
-            $"{_proxyBaseUrl}/api/oauth/{_providerName}/url", null);
+        var response = await _proxyHttpClient.SendAsync(request);
 
         response.EnsureSuccessStatusCode();
         var result = await response.Content.ReadFromJsonAsync<ProxyAuthUrlResponse>();
@@ -167,9 +170,12 @@ public abstract class ProxyScrobblerProvider : IScrobblerProvider
 
     public async Task<ScrobblerTokenResult> ExchangeCodeAsync(string code, string redirectUri)
     {
-        // ExchangeCodeAsync is called by ProxyCallback which retrieves tokens from proxy
-        // The proxy no longer requires instanceSecret for token retrieval (token store is state-based)
-        var state = HttpContextHelper.CurrentState;
+        // ExchangeCodeAsync is called by ProxyCallback with the OAuth STATE as
+        // the "code" (the proxy already exchanged the real code). It used to read
+        // a [ThreadStatic] set by the caller, which doesn't follow an await: the
+        // continuation could see another request's state and fetch another
+        // user's tokens (review finding 24).
+        var state = code;
 
         var request = new { state, instanceKey = _instanceKey };
 
@@ -301,15 +307,6 @@ public abstract class ProxyScrobblerProvider : IScrobblerProvider
     }
 }
 
-
-/// <summary>
-/// Helper to pass the OAuth state from the callback request to the provider.
-/// </summary>
-public static class HttpContextHelper
-{
-    [ThreadStatic]
-    public static string? CurrentState;
-}
 
 /// <summary>
 /// Shared configuration model for scrobbler providers that use ClientId/ClientSecret/ApiKey.

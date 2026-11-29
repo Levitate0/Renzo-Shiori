@@ -17,6 +17,28 @@ namespace RenzoBackend.Controllers;
 [RequireUserLevel(UserLevel.User)]
 public class ScrobblerController : ControllerBase
 {
+    // Which user started each pending tracker sign-in, for ProxyCallback. In
+    // memory: after a restart the user just starts the sign-in again.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Guid User, DateTime At)> PendingStates = new();
+    private static readonly TimeSpan PendingStateTtl = TimeSpan.FromMinutes(30);
+
+    internal static void RememberState(string? state, Guid userId)
+    {
+        if (string.IsNullOrEmpty(state)) return;
+        DateTime now = DateTime.UtcNow;
+        foreach (var kv in PendingStates)
+            if (now - kv.Value.At > PendingStateTtl) PendingStates.TryRemove(kv.Key, out _);
+        PendingStates[state] = (userId, now);
+    }
+
+    internal static bool StateBelongsTo(string? state, Guid userId) =>
+        !string.IsNullOrEmpty(state) && PendingStates.TryGetValue(state, out var p)
+        && p.User == userId && DateTime.UtcNow - p.At <= PendingStateTtl;
+
+    /// <summary>An opaque per-user tag for the OAuth broker (a hash, not the id).</summary>
+    internal static string RequesterTag(Guid userId) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("shiori-oauth:" + userId)))[..32].ToLowerInvariant();
+
     private readonly AppDbContext _db;
     private readonly ScrobblerProviderFactory _providerFactory;
     private readonly ITokenStorageService _tokenStorage;
@@ -273,6 +295,8 @@ public class ScrobblerController : ControllerBase
     [HttpPost("config/{provider}/authorize")]
     public async Task<ActionResult<OAuthAuthorizeResponseDto>> Authorize(string provider)
     {
+        if (!TryGetUserId(out var userId))
+            return Unauthorized();
         _logger.LogInformation("Scrobbler authorize requested for '{Provider}'.", provider);
         if (!Enum.TryParse<ScrobblerProvider>(provider, true, out var providerEnum))
             return BadRequest(new { message = "Invalid provider" });
@@ -292,7 +316,8 @@ public class ScrobblerController : ControllerBase
 
         try
         {
-            var result = await scrobbler.GetAuthorizationUrlAsync(redirectUri, state);
+            var result = await scrobbler.GetAuthorizationUrlAsync(redirectUri, state, RequesterTag(userId));
+            RememberState(result.State, userId);
             _logger.LogInformation("Scrobbler authorize for '{Provider}': got auth URL (len {Len}), state {State}.",
                 provider, result.AuthUrl?.Length ?? 0, result.State);
             return Ok(new OAuthAuthorizeResponseDto
@@ -319,6 +344,10 @@ public class ScrobblerController : ControllerBase
     {
         if (!TryGetUserId(out var userId))
             return Unauthorized();
+        // Only the user who started this sign-in may collect its tokens: any
+        // signed-in caller could redeem any state (review findings 12, 24).
+        if (!StateBelongsTo(state, userId))
+            return StatusCode(403, new { message = "This sign-in was started by another session. Start it again." });
 
         if (!Enum.TryParse<ScrobblerProvider>(provider, true, out var providerEnum))
             return BadRequest(new { message = "Invalid provider" });
@@ -327,16 +356,10 @@ public class ScrobblerController : ControllerBase
         if (scrobbler == null)
             return BadRequest(new { message = "Provider not found" });
 
-        // The proxy already exchanged the code using its stored client_secret.
-        // We call ExchangeCodeAsync with the state as the "code" parameter.
-        // The ProxyScrobblerProvider uses HttpContextHelper.CurrentState to
-        // retrieve the tokens from the proxy.
-        HttpContextHelper.CurrentState = state;
-
+        // The proxy already exchanged the code using its stored client_secret;
+        // ExchangeCodeAsync gets the state as its "code" to fetch the tokens.
         var redirectUri = $"{Request.Scheme}://{Request.Host}/api/scrobbler/config/{provider}/callback";
         var tokenResult = await scrobbler.ExchangeCodeAsync(state, redirectUri);
-
-        HttpContextHelper.CurrentState = null;
 
         if (!tokenResult.Success || string.IsNullOrEmpty(tokenResult.AccessToken))
         {

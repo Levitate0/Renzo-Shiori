@@ -151,7 +151,7 @@ object SidecarPageScript {
      * through the usual Chromium-to-jar copy. Returns what was dropped, as
      * name@domain+path, never values.
      */
-    private fun clearSiteCookies(url: String): String {
+    internal fun clearSiteCookies(url: String): String {
         val cef = org.cef.network.CefCookieManager.getGlobalManager() ?: return "no cookie manager"
         val list = siteCookies(url) ?: return "no host"
         for (c in list)

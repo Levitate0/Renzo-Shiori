@@ -87,13 +87,19 @@ namespace RenzoBackend.Services.Series
             if (downloadedChapters.Count > 0)
             {
                 bool folderMissing = !Directory.Exists(basePath);
-                bool nonePresent = !folderMissing &&
-                    !downloadedChapters.Any(c => PathSafety.ContainedPath(basePath, c.Filename) is { } f && File.Exists(f));
-                if (folderMissing || nonePresent)
+                int missing = folderMissing ? downloadedChapters.Count : downloadedChapters.Count(c =>
+                    !(PathSafety.ContainedPath(basePath, c.Filename) is { } f && File.Exists(f)));
+                bool nonePresent = !folderMissing && missing == downloadedChapters.Count;
+                // Half-visible storage (one mergerfs branch absent) shows some
+                // files and not others, which passed the guard above and
+                // re-queued every missing chapter (review finding 33). A large
+                // share gone at once is the mount, not someone deleting files.
+                bool mostMissing = missing > 5 && missing * 2 > downloadedChapters.Count;
+                if (folderMissing || nonePresent || mostMissing)
                 {
                     _logger.LogWarning(
                         "Skipping integrity verify for series {SeriesId}: storage at '{Path}' is unavailable ({Reason}) — the /series mount may not be ready. No chapters removed.",
-                        seriesId, basePath, folderMissing ? "folder missing" : "no archives found");
+                        seriesId, basePath, folderMissing ? "folder missing" : nonePresent ? "no archives found" : $"{missing} of {downloadedChapters.Count} archives missing");
                     return new SeriesIntegrityResultDto { Success = true, BadFiles = [] };
                 }
             }

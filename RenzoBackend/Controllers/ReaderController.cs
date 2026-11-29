@@ -251,8 +251,13 @@ public class ReaderController : ControllerBase
     public async Task<ActionResult<Services.Reader.AutoBuy.AutoBuyResultDto>> AutoBuyAsync([FromQuery] Guid seriesId, [FromQuery] decimal chapter, [FromQuery] bool dryRun = false, CancellationToken token = default)
     {
         if (await DenyAccessAsync(seriesId, token).ConfigureAwait(false) is { } deny) return deny;
+        // A dry run someone may not have is refused, never quietly run for
+        // real: with sign-in off, IsOwnerLevel was false and the "dry run"
+        // bought the chapter (review finding 29).
+        if (dryRun && !IsOwnerLevel)
+            return StatusCode(403, new { message = "Only the Owner can run an auto-buy dry run." });
         var runner = HttpContext.RequestServices.GetRequiredService<Services.Reader.AutoBuy.AutoBuyRunner>();
-        return Ok(await runner.StartAsync(seriesId, chapter, CurrentUser, dryRun && IsOwnerLevel, token).ConfigureAwait(false));
+        return Ok(await runner.StartAsync(seriesId, chapter, CurrentUser, dryRun, token).ConfigureAwait(false));
     }
 
     [HttpGet("auto-buy")]

@@ -369,7 +369,12 @@ namespace Mihon.ExtensionsBridge.Core.Services
             // that produced "…/index.pb/apk/….apk".
             var apkUrl = workUnit.Entry.Extension.GetApkUrl(repository);
 
-            var apkDestination = Path.Combine(workUnit.WorkingFolder.Path, workUnit.Entry.Extension.Apk);
+            // The file NAME only: the index is remote data, and an "apk" of
+            // "../../x" was joined as a path unchecked (review finding 27).
+            string apkName = Path.GetFileName(workUnit.Entry.Extension.Apk ?? "");
+            if (string.IsNullOrEmpty(apkName) || !apkName.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Extension index gave an unusable APK name: '{workUnit.Entry.Extension.Apk}'.");
+            var apkDestination = Path.Combine(workUnit.WorkingFolder.Path, apkName);
             var client = CreateHttpClient();
             try
             {

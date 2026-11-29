@@ -88,6 +88,28 @@ public class SessionsAuthDosTests : IDisposable
 
     private RefreshSessionEntity Load(Guid id) => Db().RefreshSessions.AsNoTracking().Single(s => s.Id == id);
 
+    // Review finding 23: two refreshes at once each minted a token, and one
+    // caller kept a token the server never stored.
+    [Fact]
+    public async Task Two_refreshes_at_once_get_the_same_stored_replacement()
+    {
+        Tokens t = NewTokens();
+        Guid id = SeedSession(s => s.TokenHash = t.H0);
+
+        // Two threads, as two requests are (SQLite's async calls complete
+        // synchronously, so on one thread they would never interleave).
+        var (da, db) = (Db(), Db());
+        using var start = new ManualResetEventSlim(false);
+        var a = Task.Run(() => { start.Wait(); return Sessions(da).RotateAsync(t.Raw0); });
+        var b = Task.Run(() => { start.Wait(); return Sessions(db).RotateAsync(t.Raw0); });
+        start.Set();
+        var results = await Task.WhenAll(a, b);
+
+        Assert.All(results, r => Assert.NotNull(r));
+        Assert.Equal(results[0]!.Value.newRawToken, results[1]!.Value.newRawToken);
+        Assert.True(_jwt.ValidateRefreshToken(results[0]!.Value.newRawToken, Load(id).TokenHash));
+    }
+
     [Fact]
     public async Task A_device_that_lost_its_refresh_response_is_forgiven_once_without_extending_the_grace()
     {

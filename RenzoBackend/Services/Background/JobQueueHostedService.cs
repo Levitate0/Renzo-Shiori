@@ -46,6 +46,7 @@ namespace RenzoBackend.Services.Background
         /// finish cannot hold its group's only slot indefinitely.
         /// </summary>
         internal static readonly TimeSpan MaxJobDuration = TimeSpan.FromMinutes(20);
+        private static readonly TimeSpan ReclaimGrace = TimeSpan.FromMinutes(5);
 
         public JobQueueHostedService(IServiceScopeFactory scopeFactory, ILogger<JobQueueHostedService> logger,
             JobsSettings settings)
@@ -65,10 +66,28 @@ namespace RenzoBackend.Services.Background
         {
             _logger.LogInformation("Job Queue Service is starting");
             
-            using (var scope = _scopeFactory.CreateScope())
+            // Retried until it works: it ran once, outside the loop's try, so a
+            // locked database at boot ended the worker for good and nothing was
+            // ever processed until the next restart (review finding 98).
+            while (!stoppingToken.IsCancellationRequested)
             {
-                var jobManagement = scope.ServiceProvider.GetRequiredService<JobManagementService>();
-                await jobManagement.StartupAsync(stoppingToken).ConfigureAwait(false);
+                try
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var jobManagement = scope.ServiceProvider.GetRequiredService<JobManagementService>();
+                    await jobManagement.StartupAsync(stoppingToken).ConfigureAwait(false);
+                    break;
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Job queue startup failed; retrying in 10 seconds.");
+                    try { await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { return; }
+                }
             }
 
             while (!stoppingToken.IsCancellationRequested)
@@ -136,7 +155,11 @@ namespace RenzoBackend.Services.Background
         private async Task ReclaimStuckJobsAsync(JobManagementService jobManagement, QueueSettings queueSettings,
             ConcurrentDictionary<string, byte> runningJobsInQueue, CancellationToken stoppingToken)
         {
-            DateTime cutoff = DateTime.UtcNow - MaxJobDuration;
+            // Five minutes past the deadline: at exactly the deadline both fired
+            // together and overwrote each other's row update (review finding
+            // 97). The deadline's own failure path handles a job that honours
+            // cancellation; this catches only the ones that don't.
+            DateTime cutoff = DateTime.UtcNow - MaxJobDuration - ReclaimGrace;
             List<EnqueueEntity> stuck = await jobManagement.QueuedJobs
                 .Where(j => j.Queue == queueSettings.Name.ToString()
                             && j.Status == QueueStatus.Running
@@ -162,7 +185,7 @@ namespace RenzoBackend.Services.Background
 
             _logger.LogWarning(
                 "Reclaimed {Count} job slot(s) in queue {Queue} held by jobs Running past {Minutes} minutes ({Groups}).",
-                stuck.Count, queueSettings.Name, MaxJobDuration.TotalMinutes,
+                stuck.Count, queueSettings.Name, (MaxJobDuration + ReclaimGrace).TotalMinutes,
                 string.Join(", ", stuck.Select(j => j.GroupKey).Distinct()));
         }
 
@@ -333,11 +356,22 @@ namespace RenzoBackend.Services.Background
                 .ToDictionaryAsync(a => a.Key, a => a.Count(), stoppingToken);
 
             // Get waiting jobs for this queue
-            var waitingJobs = await jobManagement.QueuedJobs
+            // Without JobParameters: picking never reads them, and loading every
+            // due row with them twice a second was 14-24 MB a tick at past
+            // backlogs of 4,700-8,263 rows (review finding 35). The picked jobs'
+            // parameters are read below.
+            var waitingJobs = await jobManagement.QueuedJobs.AsNoTracking()
                 .Where(j => j.Queue == queueName.ToString() && 
                            j.Status == QueueStatus.Waiting && 
                            j.ScheduledDate <= DateTime.UtcNow)
                 .OrderByDescending(j => j.Priority)
+                .Select(j => new EnqueueEntity
+                {
+                    Id = j.Id, Queue = j.Queue, JobType = j.JobType, Key = j.Key, GroupKey = j.GroupKey,
+                    ExtraKey = j.ExtraKey, Status = j.Status, Priority = j.Priority, EnqueuedDate = j.EnqueuedDate,
+                    StartedDate = j.StartedDate, ScheduledDate = j.ScheduledDate, FinishedDate = j.FinishedDate,
+                    RetryCount = j.RetryCount,
+                })
                 .ToListAsync(stoppingToken);
 
             // Apply group limits and fair sharing
@@ -359,7 +393,18 @@ namespace RenzoBackend.Services.Background
                 jobsByPriority[priority] = groupedJobs.SelectMany(a => a.Value).FairShareOrderBy(a => a.GroupKey).ToList();
             }
 
-            return jobsByPriority.SelectMany(a => a.Value).Take(availableSlots).ToList();
+            List<EnqueueEntity> picked = jobsByPriority.SelectMany(a => a.Value).Take(availableSlots).ToList();
+            if (picked.Count > 0)
+            {
+                List<Guid> ids = picked.Select(j => j.Id).ToList();
+                Dictionary<Guid, string?> parameters = await jobManagement.QueuedJobs.AsNoTracking()
+                    .Where(j => ids.Contains(j.Id))
+                    .Select(j => new { j.Id, j.JobParameters })
+                    .ToDictionaryAsync(j => j.Id, j => j.JobParameters, stoppingToken);
+                foreach (EnqueueEntity j in picked)
+                    j.JobParameters = parameters.GetValueOrDefault(j.Id);
+            }
+            return picked;
         }
 
         /// <summary>

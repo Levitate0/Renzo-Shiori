@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.extension.en.baiheverse
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -225,9 +226,14 @@ class Baiheverse : HttpSource() {
     }
 
     override fun imageRequest(page: Page): Request {
+        val url = page.imageUrl!!
+        // The reader's session goes to the site's own storage only. The server
+        // also fetches covers through here, and a cover can point anywhere
+        // (review finding 28).
+        if (url.toHttpUrlOrNull()?.host != SUPABASE_HOST) return GET(url, headers)
         val token = sessionToken() ?: PUBLIC_KEY
         return GET(
-            page.imageUrl!!,
+            url,
             headersBuilder().set("apikey", PUBLIC_KEY).set("Authorization", "Bearer $token").build(),
         )
     }

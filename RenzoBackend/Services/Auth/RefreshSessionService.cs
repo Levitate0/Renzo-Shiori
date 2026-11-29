@@ -108,6 +108,21 @@ public class RefreshSessionService
     /// </summary>
     public async Task<(UserEntity user, string newRawToken)?> RotateAsync(string rawToken, CancellationToken token = default)
     {
+        // One rotation at a time. Two at once (two tabs restored with expired
+        // tokens) both matched the same row and minted a token each; the second
+        // save won, and the first caller was left holding a token the server
+        // never stored, so its next refresh signed it out (review finding 23).
+        // Serialised, the second sees the first's rotation and gets the same
+        // replacement from RecentRotations.
+        await RotateGate.WaitAsync(token).ConfigureAwait(false);
+        try { return await RotateLockedAsync(rawToken, token).ConfigureAwait(false); }
+        finally { RotateGate.Release(); }
+    }
+
+    private static readonly SemaphoreSlim RotateGate = new(1, 1);
+
+    private async Task<(UserEntity user, string newRawToken)?> RotateLockedAsync(string rawToken, CancellationToken token)
+    {
         DateTime now = DateTime.UtcNow;
         foreach (KeyValuePair<Guid, GraceEntry> stale in RecentRotations)
         {

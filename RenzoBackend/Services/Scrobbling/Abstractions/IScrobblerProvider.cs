@@ -63,7 +63,8 @@ public interface IScrobblerProvider
     /// <summary>
     /// Generates the authorization URL for OAuth flow.
     /// </summary>
-    Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state);
+    /// <param name="requester">An opaque per-user tag, so a shared OAuth broker never gives two users one pending sign-in.</param>
+    Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state, string? requester = null);
 
     /// <summary>
     /// Exchanges the authorization code for access/refresh tokens.

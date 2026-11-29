@@ -16,7 +16,13 @@
     return (e.innerText || e.value || e.getAttribute("aria-label") || e.getAttribute("title") || "")
       .replace(/\s+/g, " ").trim();
   }
-  function num(t) { var m = /(\d[\d,.]*)/.exec(t || ""); return m ? parseFloat(m[1].replace(/,/g, "")) : null; }
+  // The number that goes with the coins/points, not the first number in the
+  // label: "Unlock Chapter 50 (10 coins)" is 10, not 50 (review finding 30).
+  function coinPrice(t) {
+    var m = /(\d[\d,]*)\s*(?:coins?|points?|gems?|tokens?)\b/i.exec(t || "") ||
+            /\b(?:coins?|points?|gems?|tokens?)\s*[:x\u00d7]?\s*(\d[\d,]*)/i.exec(t || "");
+    return m ? parseFloat(m[1].replace(/,/g, "")) : null;
+  }
 
   // Never a single-chapter purchase: real money, coin packs, bundles, top-ups,
   // plans. A price with cents ("4,99", "15.00") is money too.
@@ -100,7 +106,7 @@
 
   function priceFor(c) {
     if (!c) return null;
-    var p = /coin|point/i.test(c.t) ? num(c.t) : null;
+    var p = coinPrice(c.t);
     if (p != null) return p;
     // The card the button sits in: "PRICE 100", "100 coins".
     var box = c.e;
@@ -321,6 +327,6 @@
   }
 
   // For the tests in autobuy.test.mjs; the page gains nothing from these.
-  window.__rzAutoBuyRules = { eligible: eligible, dialogOk: dialogOk, sameSite: sameSite, saidKind: saidKind, forChapter: forChapter, overLimit: overLimit };
+  window.__rzAutoBuyRules = { eligible: eligible, dialogOk: dialogOk, sameSite: sameSite, saidKind: saidKind, forChapter: forChapter, overLimit: overLimit, coinPrice: coinPrice };
   return true;
 })();

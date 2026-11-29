@@ -45,5 +45,5 @@ cp "$OUT/Baiheverse.kt.orig" "$SRC"
 KS=build/debug.keystore
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias ext \
   -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Renzo Shiori local extension" >/dev/null 2>&1
-"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --out build/tachiyomi-en.baiheverse-v1.4.1.apk "$OUT/aligned.apk"
-echo "built build/tachiyomi-en.baiheverse-v1.4.1.apk"
+"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --out build/tachiyomi-en.baiheverse-v1.4.2.apk "$OUT/aligned.apk"
+echo "built build/tachiyomi-en.baiheverse-v1.4.2.apk"

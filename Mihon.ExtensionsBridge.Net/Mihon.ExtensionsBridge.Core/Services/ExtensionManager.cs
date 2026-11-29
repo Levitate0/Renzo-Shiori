@@ -462,12 +462,18 @@ namespace Mihon.ExtensionsBridge.Core.Services
 
             try
             {
-                var lastExtensions = GetLastExtensions();
+                var lastExtensions = GetLastExtensions(out var lastOrigins);
                 foreach (var repo in onlineRepos)
                 {
                     foreach (var extension in repo.Extensions)
                     {
                         string folderName = extension.GetName();
+                        // Only from the repository it was installed from: with a
+                        // second repo configured, a same-named higher version there
+                        // replaced the installed extension (review finding 27).
+                        if (lastOrigins.TryGetValue(folderName, out string? origin) && !string.IsNullOrEmpty(origin) &&
+                            !string.Equals(origin, repo.Id, StringComparison.OrdinalIgnoreCase))
+                            continue;
                         if (lastExtensions.TryGetValue(folderName, out string? localVersion) &&
                             Version.TryParse(localVersion, out var localParsed) &&
                             Version.TryParse(extension.Version, out var onlineParsed) &&
@@ -945,9 +951,10 @@ namespace Mihon.ExtensionsBridge.Core.Services
         /// <remarks>
         /// This information is used to detect mismatches with online repositories for auto-update scenarios.
         /// </remarks>
-        private Dictionary<string, string> GetLastExtensions()
+        private Dictionary<string, string> GetLastExtensions(out Dictionary<string, string?> origins)
         {
             var activeExtensions = new Dictionary<string, string>();
+            origins = new Dictionary<string, string?>();
             try
             {
                 _localExtensionsLock.Wait();
@@ -960,7 +967,10 @@ namespace Mihon.ExtensionsBridge.Core.Services
                         // the hourly auto-update can never replace a pinned version.
                         if (!group.AutoUpdate)
                             continue;
-                        activeExtensions[group.Name] = group.Entries.OrderByDescending(e => e.Extension.VersionCode).First().Extension.Version;
+                        RepositoryEntry latest = group.Entries.OrderByDescending(e => e.Extension.VersionCode).First();
+                        activeExtensions[group.Name] = latest.Extension.Version;
+                        // A sideloaded (local) build has no repository to stay with.
+                        origins[group.Name] = latest.IsLocal ? null : latest.RepositoryId;
                     }
                 }
                 finally
