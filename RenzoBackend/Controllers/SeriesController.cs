@@ -507,7 +507,11 @@ namespace RenzoBackend.Controllers
         /// updates the stored path, and rewrites renzo.json to match. A null/empty
         /// category un-categorizes (moves it back to the library root).
         /// </summary>
+        // Manager, as every other series write: this moves the folder on disk,
+        // and any signed-in user could do it to their own series (review
+        // finding 122).
         [HttpPut("{id:guid}/category")]
+        [RequireUserLevel(UserLevel.Manager)]
         public async Task<ActionResult> SetCategoryAsync(Guid id, [FromBody] SetSeriesCategoryRequest request, CancellationToken token)
         {
             if (await DenyAccessAsync(id, token).ConfigureAwait(false) is { } deny) return deny;

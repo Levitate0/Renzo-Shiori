@@ -7,32 +7,13 @@ export interface ApiConfig {
   isAbsolute: boolean;
 }
 
-/**
- * The server-configured public URL (Settings → External Domain in the WebUI),
- * persisted client-side whenever settings are fetched so the API client can
- * target it without a chicken-and-egg settings fetch on cold start.
- */
-const PUBLIC_URL_STORAGE_KEY = 'renzo_public_url';
-
-export function setPublicApiUrl(url: string | null | undefined): void {
-  if (typeof window === 'undefined') return;
-  const trimmed = url?.trim().replace(/\/+$/, '') ?? '';
-  if (trimmed) {
-    localStorage.setItem(PUBLIC_URL_STORAGE_KEY, trimmed);
-  } else {
-    localStorage.removeItem(PUBLIC_URL_STORAGE_KEY);
-  }
-}
 
 /**
  * Determines the appropriate base URL for API and SignalR connections
  *
  * Logic:
  * - In development: always use http://127.0.0.1:9833
- * - In production: use the WebUI-configured public URL (External Domain setting)
- *   when set — unless the page is already being served from that origin, where
- *   relative paths are equivalent and avoid needless absolute-URL handling.
- *   Falls back to relative paths when the setting is empty/not yet known.
+ * - In production: always relative paths (the page and the API share an origin).
  *
  * @returns Configuration object with baseUrl and isAbsolute flag
  */
@@ -52,17 +33,11 @@ export function getApiConfig(): ApiConfig {
     };
   }
 
-  const publicUrl = localStorage.getItem(PUBLIC_URL_STORAGE_KEY);
-  if (publicUrl) {
-    try {
-      if (new URL(publicUrl).origin !== window.location.origin) {
-        return { baseUrl: publicUrl, isAbsolute: true };
-      }
-    } catch {
-      // Malformed stored URL — ignore and use relative paths
-    }
-  }
-
+  // Always relative: the page is served by the server it talks to. Using the
+  // External Domain here pinned every call to it, so a mistyped domain left
+  // the app (and the settings page that would fix it) unable to load, and LAN
+  // use went out through the tunnel (review finding 113). The setting still
+  // drives the links the server writes (invites, OPDS).
   return {
     baseUrl: '',
     isAbsolute: false

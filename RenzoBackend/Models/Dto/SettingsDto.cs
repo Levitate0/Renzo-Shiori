@@ -51,6 +51,24 @@ public class SettingsDto : EditableSettingsDto
     }
 
     /// <summary>
+    /// For anyone below Owner: also blanks where the server's proxy, mail and
+    /// Cloudflare solver live and the accounts it uses there. Every signed-in
+    /// user could read them (review finding 122); no non-owner screen uses them.
+    /// </summary>
+    public SettingsDto WithoutInfrastructure()
+    {
+        var copy = WithoutSecrets();
+        copy.SocksProxyHost = string.Empty;
+        copy.SocksProxyPort = 0;
+        copy.SocksProxyUsername = string.Empty;
+        copy.SmtpHost = string.Empty;
+        copy.SmtpUsername = string.Empty;
+        copy.SmtpFromAddress = string.Empty;
+        copy.FlareSolverrUrl = string.Empty;
+        return copy;
+    }
+
+    /// <summary>
     /// For a save from a client, which only ever saw blanks: a blank password
     /// keeps the <paramref name="stored"/> one, so saving any other setting no
     /// longer wipes it. Typing a new one replaces it. Clearing the username

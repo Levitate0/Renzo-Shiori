@@ -1910,6 +1910,10 @@ function ReaderInner() {
         setCapturingAction(null);
         return;
       }
+      // Not while a control in the settings panel (or any dialog) has focus:
+      // arrow keys on a slider or select also turned pages (review finding 115).
+      if (e.target instanceof Element &&
+          e.target.closest('[role="dialog"], select, [role="listbox"], [role="combobox"], [role="slider"], [role="menu"], [role="radiogroup"]')) return;
 
       let lookup = token;
       if (!isContinuous && isRtl) {

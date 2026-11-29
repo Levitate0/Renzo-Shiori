@@ -193,3 +193,24 @@ public class SecretsAndAccessTests : IDisposable
         Assert.Equal(user, (await Db().Series.SingleAsync(s => s.Id == ownerless)).OwnerId);
     }
 }
+
+// Review finding 122: every signed-in user could read where the server's proxy,
+// mail and Cloudflare solver live.
+public class SettingsInfrastructureTests
+{
+    [Fact]
+    public void Non_owners_see_no_proxy_mail_or_solver_details()
+    {
+        var s = new RenzoBackend.Models.Dto.SettingsDto
+        {
+            SocksProxyHost = "10.0.0.5", SocksProxyPort = 1080, SocksProxyUsername = "u", SocksProxyPassword = "p",
+            SmtpHost = "smtp.example", SmtpUsername = "mailer", SmtpPassword = "x", SmtpFromAddress = "a@b.example",
+            FlareSolverrUrl = "http://10.0.0.6:8191",
+        };
+        var v = s.WithoutInfrastructure();
+        Assert.Equal("", v.SocksProxyHost); Assert.Equal(0, v.SocksProxyPort); Assert.Equal("", v.SocksProxyUsername);
+        Assert.Equal("", v.SmtpHost); Assert.Equal("", v.SmtpUsername); Assert.Equal("", v.SmtpFromAddress);
+        Assert.Equal("", v.FlareSolverrUrl); Assert.Equal("", v.SmtpPassword); Assert.Equal("", v.SocksProxyPassword);
+        Assert.Equal("10.0.0.5", s.SocksProxyHost); // the stored copy is untouched
+    }
+}

@@ -134,7 +134,9 @@ namespace RenzoBackend.Controllers
             try
             {
                 var settings = await _settingsService.GetSettingsAsync(token).ConfigureAwait(false);
-                return Ok(settings.WithoutSecrets());
+                // No user = sign-in off, where everyone is treated as the Owner.
+                bool owner = HttpContext.Items["User"] is UserEntity u ? u.Level == UserLevel.Owner : HttpContext.Items["AuthEnabled"] is not true;
+                return Ok(owner ? settings.WithoutSecrets() : settings.WithoutInfrastructure());
             }
             catch (Exception ex)
             {
