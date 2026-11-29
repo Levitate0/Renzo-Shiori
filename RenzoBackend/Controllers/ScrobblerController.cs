@@ -483,6 +483,9 @@ public class ScrobblerController : ControllerBase
         if (!TryGetUserId(out var userId))
             return Unauthorized();
 
+        if (!await _matchingService.CanMatchAsync(userId, seriesId))
+            return NotFound();
+
         await _matchingService.AutoMatchSeriesAsync(userId, seriesId);
         return Ok(new { message = "Auto-match completed" });
     }
@@ -496,6 +499,9 @@ public class ScrobblerController : ControllerBase
     {
         if (!TryGetUserId(out var userId))
             return Unauthorized();
+
+        if (!await _matchingService.CanMatchAsync(userId, request.SeriesId))
+            return NotFound();
 
         await _matchingService.ConfirmMatchAsync(userId, request.SeriesId,
             request.Provider, request.ExternalSeriesId, request.ExternalSeriesTitle);

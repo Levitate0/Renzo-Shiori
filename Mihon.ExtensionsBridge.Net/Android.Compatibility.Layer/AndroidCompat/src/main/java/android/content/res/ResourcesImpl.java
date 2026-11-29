@@ -1,3 +1,15 @@
+/*
+ * Copyright (C) Contributors to the Suwayomi project
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copied unchanged from Suwayomi-Server's AndroidCompat
+ * (https://github.com/Suwayomi/Suwayomi-Server), which publishes it under
+ * MPL-2.0; carried here since android-jar 1.0.0 dropped Resources (v1.6.15).
+ */
+
 package android.content.res;
 
 import android.util.DisplayMetrics;

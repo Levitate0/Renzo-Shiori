@@ -192,7 +192,7 @@ public class ChapterAutoBuyService
         // A source with a saved login first; otherwise the best holder, bought
         // on whatever session the browser already has there (a pasted cookie, a
         // sign-in made in the source's web view). Not tied to a list of sites.
-        var withCred = holders.Select(h => (h.p, h.c, cred: creds.FirstOrDefault(c => c.Provider.Equals(h.p.Provider, StringComparison.OrdinalIgnoreCase))));
+        var withCred = holders.Select(h => (h.p, h.c, cred: LoginFor(creds, credUserId, h.p.Provider)));
         var pick = withCred.FirstOrDefault(x => x.cred != null);
         if (pick.cred == null)
             pick = withCred.First();
@@ -313,6 +313,14 @@ public class ChapterAutoBuyService
             ? $"Pressed \"{i.Buttons.FirstOrDefault()}\" on {site}, but the chapter still doesn't open. {site} may need a step only a person can do."
             : $"The chapter page on {site} opened without a buy button, yet the chapter still doesn't load here.", site, i.Price, i.Balance);
     }
+
+    /// <summary>
+    /// The spender's own working login for a site, never anyone else's: coins
+    /// and logins belong to one account (review CR-3 tests this directly).
+    /// </summary>
+    internal static SiteCredentialEntity? LoginFor(IEnumerable<SiteCredentialEntity> creds, Guid spender, string provider) =>
+        creds.FirstOrDefault(c => c.UserId == spender && (c.Status == "ok" || c.Status == "manual_cookie")
+                                  && c.Provider.Equals(provider, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The chapter link is opened in the extension host's browser, which holds

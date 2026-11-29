@@ -433,6 +433,21 @@ public class RolesAndMcpAccessTests : IDisposable
         Assert.Equal("unavailable", r?.Reason);
     }
 
+    // Review CR-3: the test above passes whatever login is picked. This one
+    // checks the pick itself.
+    [Fact]
+    public void Auto_buy_picks_only_the_spenders_own_login()
+    {
+        Guid owner = Guid.NewGuid(), other = Guid.NewGuid();
+        var others = new SiteCredentialEntity { Id = Guid.NewGuid(), UserId = other, Provider = "SiteA", Status = "ok" };
+        var mine = new SiteCredentialEntity { Id = Guid.NewGuid(), UserId = owner, Provider = "SiteA", Status = "ok" };
+        var broken = new SiteCredentialEntity { Id = Guid.NewGuid(), UserId = owner, Provider = "SiteB", Status = "failed" };
+
+        Assert.Null(ChapterAutoBuyService.LoginFor([others], owner, "SiteA"));
+        Assert.Same(mine, ChapterAutoBuyService.LoginFor([others, mine], owner, "sitea"));
+        Assert.Null(ChapterAutoBuyService.LoginFor([broken], owner, "SiteB"));
+    }
+
     [Fact]
     public async Task Ownerless_series_auto_buy_uses_the_owners_own_login()
     {
@@ -527,6 +542,22 @@ public class RolesAndMcpAccessTests : IDisposable
 
         Assert.Null(await query.GetByOpdsPathAsync("amber-falcon", allowWeak: false));
         Assert.Equal(owner.Id, (await query.GetByOpdsPathAsync("amber-falcon", allowWeak: true))?.Id);
+    }
+
+    // Review finding 13: tracker matching read every library.
+    [Fact]
+    public async Task A_second_user_cannot_match_the_owners_series()
+    {
+        UserEntity owner = AddUser(UserLevel.Owner);
+        UserEntity guest = AddUser(UserLevel.User);
+        var (series, _) = AddSeries(owner.Id);
+        var (legacy, _) = AddSeries(Guid.Empty);
+        var matching = new RenzoBackend.Services.Scrobbling.SeriesMatchingService(Db(), null!, null!, null!, null!, null!, null!,
+            NullLogger<RenzoBackend.Services.Scrobbling.SeriesMatchingService>.Instance);
+
+        Assert.False(await matching.CanMatchAsync(guest.Id, series));
+        Assert.True(await matching.CanMatchAsync(owner.Id, series));
+        Assert.True(await matching.CanMatchAsync(guest.Id, legacy));
     }
 
     // ---- second pass: peer-Admin takeover by email, invite level race ----

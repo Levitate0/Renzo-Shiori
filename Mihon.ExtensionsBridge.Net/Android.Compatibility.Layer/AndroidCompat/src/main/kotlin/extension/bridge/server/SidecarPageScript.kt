@@ -183,18 +183,19 @@ object SidecarPageScript {
 
     /** Chromium's cookies for the page's site and its subdomains, Cloudflare's left out. */
     private fun siteCookies(url: String): List<org.cef.network.CefCookie>? {
-        val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return null
-        val labels = host.removePrefix("www.").split('.')
-        // example.org -> example.org; a.b.co.uk -> b.co.uk (short second level).
-        val keep = if (labels.size >= 3 && labels[labels.size - 2].length <= 3 && labels.last().length == 2) 3 else 2
-        val site = labels.takeLast(keep).joinToString(".")
+        val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase()?.removePrefix("www.") ?: return null
+        // By the cookie's own domain, not a guess at the "registrable" part
+        // (that guess made read.abc.to its own site and missed abc.to's
+        // cookies; CR-6): a cookie the page's host receives (its host or a
+        // parent) or one set on a subdomain of it (an api. host).
+        fun forSite(d: String) = d == host || host.endsWith(".$d") || d.endsWith(".$host")
         val cef = org.cef.network.CefCookieManager.getGlobalManager() ?: return emptyList()
         val found = java.util.Collections.synchronizedList(mutableListOf<org.cef.network.CefCookie>())
         val done = CountDownLatch(1)
         val started = runCatching {
             cef.visitAllCookies { c, count, total, _ ->
                 val d = (c.domain ?: "").removePrefix(".")
-                if ((d == site || d.endsWith(".$site")) && c.name !in CF_COOKIES && !c.name.startsWith("cf_")) found += c
+                if (forSite(d.lowercase()) && c.name !in CF_COOKIES && !c.name.startsWith("cf_")) found += c
                 if (count >= total - 1) done.countDown()
                 true
             }

@@ -73,13 +73,26 @@ public class SeriesMatchingService
     /// Try to auto-match a series by title across all enabled scrobblers.
     /// Uses cascading matching: exact normalized > alternate titles > word-coverage.
     /// </summary>
+    /// <summary>
+    /// The series a user may match: their own library and legacy ownerless
+    /// rows (as SeriesQueryService.CanAccessSeries). These queries read every
+    /// library, so a second account could list and re-map the owner's series,
+    /// including the series' shared tracker type (review finding 13).
+    /// </summary>
+    private IQueryable<Models.Database.SeriesEntity> Visible(Guid userId) =>
+        _db.Series.Where(s => s.OwnerId == userId || s.OwnerId == Guid.Empty);
+
+    /// <summary>Whether <paramref name="userId"/> may match <paramref name="seriesId"/>.</summary>
+    public Task<bool> CanMatchAsync(Guid userId, Guid seriesId, CancellationToken token = default) =>
+        Visible(userId).AnyAsync(s => s.Id == seriesId, token);
+
     public async Task AutoMatchSeriesAsync(Guid userId, Guid seriesId, CancellationToken token = default)
     {
         var configs = await _db.UserScrobblerConfigs
             .Where(c => c.UserId == userId && c.IsEnabled)
             .ToListAsync(token);
 
-        var series = await _db.Series
+        var series = await Visible(userId)
             .Include(s => s.Sources)
             .FirstOrDefaultAsync(s => s.Id == seriesId, token);
 
@@ -103,7 +116,7 @@ public class SeriesMatchingService
         if (config == null || !config.IsEnabled)
             return result;
 
-        var seriesList = await _db.Series
+        var seriesList = await Visible(userId)
             .Include(s => s.Sources)
             .ToListAsync(token);
 
@@ -242,7 +255,7 @@ public class SeriesMatchingService
         // its reported type. Never fatal — falls back to MangaDex/heuristic if it misses.
         try
         {
-            var series = await _db.Series.FirstOrDefaultAsync(s => s.Id == seriesId, token);
+            var series = await Visible(userId).FirstOrDefaultAsync(s => s.Id == seriesId, token);
             if (series != null && !string.IsNullOrWhiteSpace(externalTitle))
             {
                 var scrobbler = _providerFactory.GetProvider(provider);
@@ -283,7 +296,7 @@ public class SeriesMatchingService
 
         foreach (var config in configs)
         {
-            var seriesList = await _db.Series
+            var seriesList = await Visible(userId)
                 .Include(s => s.Sources)
                 .ToListAsync(token);
 
@@ -369,7 +382,7 @@ public class SeriesMatchingService
     /// </summary>
     public async Task<List<SeriesMatchStatusDto>> GetMatchStatusesAsync(Guid userId, CancellationToken token = default)
     {
-        var allSeries = await _db.Series
+        var allSeries = await Visible(userId)
             .Include(s => s.Sources)
             .ToListAsync(token);
         var allMappings = await _db.UserSeriesMappings
