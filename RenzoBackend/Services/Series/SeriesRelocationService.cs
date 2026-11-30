@@ -110,8 +110,8 @@ public class SeriesRelocationService
         if (sourceAbs == null || destAbs == null)
             return new RelocationResult(false, series.StoragePath, "Could not resolve absolute paths");
 
-        // Physical move — skip when the source folder doesn't exist (DB-only fix is
-        // still applied below so the row stops pointing at a stale location).
+        // Physical move. Without a source folder the row is only repointed when
+        // the files are already at the destination or nothing was downloaded.
         bool didMove = false;
         if (Directory.Exists(sourceAbs))
         {
@@ -131,11 +131,32 @@ public class SeriesRelocationService
             Directory.Move(sourceAbs, destAbs);
             didMove = true;
         }
+        else if (Directory.Exists(destAbs))
+        {
+            // Already moved by hand: point the row at where the files are.
+            _logger.LogWarning(
+                "Relocation of '{Title}': source folder {Src} not found but {Dest} exists; updating StoragePath only.",
+                series.Title, sourceAbs, destAbs);
+        }
         else
         {
-            _logger.LogWarning(
-                "Relocation of '{Title}': source folder {Src} not found on disk; updating StoragePath only.",
-                series.Title, sourceAbs);
+            // Neither folder is there. Fine for a series with nothing downloaded
+            // yet (the path is only where downloads will go); otherwise it is
+            // storage not mounted or files gone, and repointing the row would
+            // only aim it at another empty path (review finding 77).
+            bool storageUp = Directory.Exists(settings.StorageFolder ?? string.Empty)
+                && Directory.EnumerateFileSystemEntries(settings.StorageFolder!).Any();
+            bool anyDownloaded = (await _db.SeriesProviders.AsNoTracking().Where(p => p.SeriesId == series.Id)
+                    .ToListAsync(token).ConfigureAwait(false))
+                .Any(p => p.Chapters.Any(c => !string.IsNullOrEmpty(c.Filename)));
+            if (!storageUp || anyDownloaded)
+            {
+                _logger.LogWarning(
+                    "Relocation of '{Title}' skipped: neither {Src} nor {Dest} exists on disk.",
+                    series.Title, sourceAbs, destAbs);
+                return new RelocationResult(false, series.StoragePath, "Series folder not found on disk");
+            }
+            _logger.LogInformation("Relocation of '{Title}': nothing downloaded yet; updating StoragePath only.", series.Title);
         }
 
         series.StoragePath = newStoragePath;

@@ -266,7 +266,7 @@ public class ReaderController : ControllerBase
     public async Task<ActionResult<Services.Reader.AutoBuy.AutoBuyResultDto>> AutoBuyStatusAsync([FromQuery] Guid seriesId, [FromQuery] decimal chapter, CancellationToken token = default)
     {
         if (await DenyAccessAsync(seriesId, token).ConfigureAwait(false) is { } deny) return deny;
-        var r = HttpContext.RequestServices.GetRequiredService<Services.Reader.AutoBuy.AutoBuyRunner>().Status(seriesId, chapter);
+        var r = HttpContext.RequestServices.GetRequiredService<Services.Reader.AutoBuy.AutoBuyRunner>().Status(seriesId, chapter, CurrentUser?.Id ?? Guid.Empty);
         return r == null ? NotFound() : Ok(r);
     }
 

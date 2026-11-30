@@ -371,6 +371,19 @@ namespace RenzoBackend.Services.Background
                     _logger.LogError(ex, "Category folder sweep failed");
                 }
 
+                // Long-dead sign-in rows; nothing else ever removed them (review finding 74).
+                try
+                {
+                    // Own scope: never share a DbContext with the startup work around it.
+                    using IServiceScope sweepScope = _scopeFactory.CreateScope();
+                    await sweepScope.ServiceProvider.GetRequiredService<Auth.RefreshSessionService>()
+                        .SweepAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Refresh session sweep failed");
+                }
+
                 // Fix: Ensure IsLocal = true for all providers without MihonProviderId that aren't Unknown
                 List<SeriesProviderEntity> localProviderFixes = await db.SeriesProviders
                     .Where(a => string.IsNullOrEmpty(a.MihonProviderId) && !a.IsUnknown && !a.IsLocal)

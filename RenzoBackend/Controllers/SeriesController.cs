@@ -343,6 +343,10 @@ namespace RenzoBackend.Controllers
         {
             if (await DenyAccessAsync(seriesId, token).ConfigureAwait(false) is { } deny) return deny;
             var db = HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+            // A series with no owner is shared, and auto-buy spends the Owner's
+            // coins: only the Owner turns it on there (review finding 75).
+            if (!IsOwnerLevel && await db.Series.AnyAsync(s => s.Id == seriesId && s.OwnerId == Guid.Empty, token).ConfigureAwait(false))
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Only the Owner can change auto-buy on a shared series" });
             int n = await db.Series.Where(s => s.Id == seriesId)
                 .ExecuteUpdateAsync(u => u.SetProperty(s => s.AutoBuyPaidChapters, request.Value), token).ConfigureAwait(false);
             return n == 0 ? NotFound() : Ok(new { autoBuyPaidChapters = request.Value });

@@ -10,7 +10,11 @@ namespace RenzoBackend.Services.Reader.AutoBuy;
 /// </summary>
 public class AutoBuyRunner
 {
-    private readonly ConcurrentDictionary<(Guid, decimal), AutoBuyResultDto> _runs = new();
+    // Per reader: one person's "auto-buy is off for you" or dry run is not
+    // another's answer (review finding 76).
+    private readonly ConcurrentDictionary<(Guid Series, decimal Chapter, Guid User), AutoBuyResultDto> _runs = new();
+    // Per chapter: a purchase serves everyone, so two readers never buy twice.
+    private readonly ConcurrentDictionary<(Guid, decimal), AutoBuyResultDto> _buying = new();
     private readonly IServiceScopeFactory _scopes;
     private readonly ILogger<AutoBuyRunner> _logger;
 
@@ -20,8 +24,8 @@ public class AutoBuyRunner
         _logger = logger;
     }
 
-    public AutoBuyResultDto? Status(Guid seriesId, decimal chapter) =>
-        _runs.TryGetValue((seriesId, chapter), out AutoBuyResultDto? r) ? r : null;
+    public AutoBuyResultDto? Status(Guid seriesId, decimal chapter, Guid userId) =>
+        _runs.TryGetValue((seriesId, chapter, userId), out AutoBuyResultDto? r) ? r : null;
 
     /// <summary>
     /// Starts a purchase, or returns the one already running for this chapter.
@@ -32,7 +36,7 @@ public class AutoBuyRunner
     /// </summary>
     public async Task<AutoBuyResultDto> StartAsync(Guid seriesId, decimal chapter, UserEntity? requester, bool dryRun, CancellationToken token)
     {
-        var key = (seriesId, chapter);
+        var key = (seriesId, chapter, requester?.Id ?? Guid.Empty);
         if (_runs.TryGetValue(key, out AutoBuyResultDto? existing) && existing.Status == "running")
             return existing;
         using (IServiceScope scope = _scopes.CreateScope())
@@ -44,28 +48,52 @@ public class AutoBuyRunner
         }
 
         var running = new AutoBuyResultDto { Status = "running" };
+        if (!dryRun)
+        {
+            AutoBuyResultDto shared = _buying.GetOrAdd((seriesId, chapter), running);
+            if (!ReferenceEquals(shared, running))
+            {
+                // Someone else's purchase of this chapter is under way: wait on it.
+                _runs[key] = shared;
+                // Finished in between? Then its outcome was handed out without
+                // this entry; drop it so the next poll asks again.
+                if (!_buying.TryGetValue((seriesId, chapter), out AutoBuyResultDto? still) || !ReferenceEquals(still, shared))
+                    _runs.TryRemove(new KeyValuePair<(Guid, decimal, Guid), AutoBuyResultDto>(key, shared));
+                return shared;
+            }
+        }
         AutoBuyResultDto current = _runs.AddOrUpdate(key, running,
             (_, old) => old.Status == "running" ? old : running);
         if (!ReferenceEquals(current, running))
+        {
+            if (!dryRun) _buying.TryRemove(new KeyValuePair<(Guid, decimal), AutoBuyResultDto>((seriesId, chapter), running));
             return current;
+        }
 
         _ = Task.Run(async () =>
         {
+            AutoBuyResultDto result;
             try
             {
                 using IServiceScope scope = _scopes.CreateScope();
                 var buyer = scope.ServiceProvider.GetRequiredService<ChapterAutoBuyService>();
-                _runs[key] = await buyer.TryBuyAsync(seriesId, chapter, requester, CancellationToken.None, dryRun).ConfigureAwait(false);
+                result = await buyer.TryBuyAsync(seriesId, chapter, requester, CancellationToken.None, dryRun).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Auto-buy failed for {SeriesId} ch {Chapter}", seriesId, chapter);
-                _runs[key] = new AutoBuyResultDto
+                result = new AutoBuyResultDto
                 {
                     Status = "failed", Reason = "unavailable",
                     Message = "Something went wrong while buying this chapter automatically.",
                 };
             }
+            // Out of the in-flight map first, so a reader joining from now on
+            // sees it is over; then everyone who joined gets the outcome.
+            if (!dryRun) _buying.TryRemove(new KeyValuePair<(Guid, decimal), AutoBuyResultDto>((seriesId, chapter), running));
+            foreach (var kv in _runs)
+                if (ReferenceEquals(kv.Value, running))
+                    _runs.TryUpdate(kv.Key, result, running);
         });
         return running;
     }

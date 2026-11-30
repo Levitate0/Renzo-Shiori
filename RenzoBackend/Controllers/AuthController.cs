@@ -143,8 +143,13 @@ public class AuthController : ControllerBase
             return Unauthorized(new { error = "Invalid credentials" });
         }
 
+        // Same answer as a wrong password: a distinct message told anyone which
+        // usernames exist (review finding 72).
         if (string.IsNullOrWhiteSpace(user.PasswordHash) || string.IsNullOrWhiteSpace(user.Salt))
-            return Unauthorized(new { error = "User has no password set. Ask the admin to send you an invite." });
+        {
+            _loginThrottle.RecordFailure(request.Username, ip);
+            return Unauthorized(new { error = "Invalid credentials" });
+        }
 
         if (!_passwordService.VerifyPassword(request.Password, user.PasswordHash, user.Salt))
         {
@@ -599,6 +604,13 @@ public class AuthController : ControllerBase
         {
             return BadRequest(new { error = "Invalid email address" });
         }
+        // One account per address: a reset goes to whichever account the
+        // lookup finds first (review finding 71).
+        if (!string.IsNullOrWhiteSpace(update.Email)
+            && await _userQueryService.GetByEmailAsync(update.Email, token) is { } holder && holder.Id != user.Id)
+        {
+            return BadRequest(new { error = "That email address is used by another account" });
+        }
 
         await _userCommandService.UpdateUserAsync(user,
             avatarBlob: avatarBlob,
@@ -763,23 +775,38 @@ public class AuthController : ControllerBase
         string resetToken = _userInviteService.GeneratePasswordResetToken(user);
         await _db.SaveChangesAsync(token);
 
-        string baseUrl = Services.Settings.InviteUrlResolver.ResolveBaseUrl(settings, Request);
+        // Never from this request's Host header: anyone can ask for a reset, and
+        // a forged Host would mail the victim a link that hands the token to
+        // the forger's site (review finding 73).
+        string baseUrl = Services.Settings.InviteUrlResolver.ResolveBaseUrl(settings);
         string link = $"{baseUrl}/auth/reset-password?token={resetToken}";
 
-        string? error = await _emailService.SendAsync(
-            user.Email,
-            "Renzo Shiori password reset",
-            $"Hello {user.Username},\n\n" +
+        // Sent after answering: waiting on SMTP made a real account's reply
+        // seconds slower than an unknown one's (review finding 72). Settings
+        // are already loaded in this scope, so the send needs no database.
+        string to = user.Email, username = user.Username;
+        string body = $"Hello {username},\n\n" +
             $"A password reset was requested for your Renzo Shiori account. Click the link below to choose a new password. " +
             $"The link expires in {(int)UserInviteService.PasswordResetTokenLifetime.TotalMinutes} minutes.\n\n" +
             $"{link}\n\n" +
-            "If you did not request this, you can ignore this email — your password has not been changed.",
-            token);
-
-        if (error != null)
-            _logger.LogWarning("Failed to send password-reset email for '{Username}': {Error}", user.Username, error);
-        else
-            _logger.LogInformation("Password-reset email sent for '{Username}'.", user.Username);
+            "If you did not request this, you can ignore this email — your password has not been changed.";
+        EmailService mailer = _emailService;
+        ILogger log = _logger;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                string? error = await mailer.SendAsync(to, "Renzo Shiori password reset", body, CancellationToken.None).ConfigureAwait(false);
+                if (error != null)
+                    log.LogWarning("Failed to send password-reset email for '{Username}': {Error}", username, error);
+                else
+                    log.LogInformation("Password-reset email sent for '{Username}'.", username);
+            }
+            catch (Exception ex)
+            {
+                log.LogWarning(ex, "Failed to send password-reset email for '{Username}'", username);
+            }
+        });
 
         return genericOk;
     }

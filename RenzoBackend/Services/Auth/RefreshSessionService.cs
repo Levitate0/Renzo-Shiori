@@ -416,14 +416,13 @@ public class RefreshSessionService
     public async Task SweepAsync(CancellationToken token = default)
     {
         DateTime cutoff = DateTime.UtcNow.AddDays(-7);
-        List<RefreshSessionEntity> dead = await _db.RefreshSessions
+        // One DELETE, nothing tracked: a tracked delete that failed stayed
+        // pending in the caller's context and broke its next save.
+        int n = await _db.RefreshSessions
             .Where(s => s.ExpiresAt < cutoff || (s.RevokedAt != null && s.RevokedAt < cutoff))
-            .ToListAsync(token).ConfigureAwait(false);
-        if (dead.Count == 0)
-            return;
-        _db.RefreshSessions.RemoveRange(dead);
-        await _db.SaveChangesAsync(token).ConfigureAwait(false);
-        _logger.LogInformation("Swept {Count} expired/revoked refresh session(s).", dead.Count);
+            .ExecuteDeleteAsync(token).ConfigureAwait(false);
+        if (n > 0)
+            _logger.LogInformation("Swept {Count} expired/revoked refresh session(s).", n);
     }
 
     private static string? Truncate(string? value, int max) =>
