@@ -13,7 +13,6 @@ import { SectionList, SectionPills } from "@/components/comp/layout/section-pill
 import { UserAvatarDropdown } from "@/components/comp/layout/user-menu";
 import { DownloadStatus } from "@/components/comp/layout/download-status";
 import { SourceAlert } from "@/components/comp/layout/source-alert";
-import { OnlineOfflinePill } from "@/components/comp/layout/online-offline-pill";
 import { ExternalLinks } from "@/components/comp/layout/external-links";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -171,10 +170,9 @@ export function CommandBar() {
               </div>
               <SectionList onNavigate={() => setSheetOpen(false)} />
 
-              {/* Drawer footer — view mode, download status + project links,
+              {/* Drawer footer — download status + project links,
                   restored from the old sidebar bottom group. */}
               <div className="mt-2 space-y-3 border-t px-3 pt-3">
-                <OnlineOfflinePill className="sm:hidden" />
                 <DownloadStatus variant="drawer" />
                 <ExternalLinks />
               </div>
@@ -295,9 +293,6 @@ export function CommandBar() {
               </Button>
             )}
           </div>
-
-          {/* Online/Offline view-mode pill — native shells only, hidden on web */}
-          <OnlineOfflinePill className="hidden sm:inline-flex" />
 
           {/* Dead-source alert — only while a source has failed all day. */}
           {!mobileSearchOpen && (

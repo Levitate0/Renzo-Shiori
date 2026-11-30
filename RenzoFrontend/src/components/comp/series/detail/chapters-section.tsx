@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftRight, CheckCheck, Circle, CloudDownload, Download, KeyRound, ListChecks, Loader2, Search, Trash2, X } from "lucide-react";
+import { ArrowLeftRight, CheckCheck, Circle, Download, KeyRound, ListChecks, Loader2, Search, Trash2, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -25,9 +25,6 @@ import {
 import { readerService } from "@/lib/api/services/readerService";
 import { seriesService } from "@/lib/api/services/seriesService";
 import { cn } from "@/lib/utils";
-import { useIsNative } from "@/lib/native/hooks";
-import { useOfflineDownload, chapterKeyFor } from "@/lib/native/use-download";
-import { listOffline } from "@/lib/native/offline";
 import { ChapterGapRow, ChapterRow } from "./chapter-row";
 
 export interface ChaptersSectionProps {
@@ -36,22 +33,12 @@ export interface ChaptersSectionProps {
   paused: boolean;
   /** User may queue downloads. */
   canManage: boolean;
-  /** Series info cloned into offline saves (cover/description/author) so the
-   *  offline library looks like it does online. */
-  seriesCoverUrl?: string;
-  seriesDescription?: string;
-  seriesAuthor?: string;
-  seriesStatus?: string;
 }
 
 export function ChaptersSection({
   seriesId,
   paused,
   canManage,
-  seriesCoverUrl,
-  seriesDescription,
-  seriesAuthor,
-  seriesStatus,
 }: ChaptersSectionProps) {
   const [missingOnly, setMissingOnly] = useState(false);
   const [query, setQuery] = useState("");
@@ -87,63 +74,6 @@ export function ChaptersSection({
     readerChapters?.chapters.forEach((c) => map.set(c.number, c));
     return map;
   }, [readerChapters]);
-
-  // ── Offline (native apps): save chapters to the device ──
-  const native = useIsNative();
-  const { downloadChapter, downloadMany, inFlight, batch, completedTick } = useOfflineDownload();
-  const filenameByNumber = useMemo(() => {
-    const map = new Map<number, string>();
-    readerChapters?.chapters.forEach((c) => {
-      if (c.filename) map.set(c.number, c.filename);
-    });
-    return map;
-  }, [readerChapters]);
-  const [offlineSavedSet, setOfflineSavedSet] = useState<Set<number>>(new Set());
-  const refreshOfflineSaved = useCallback(async () => {
-    if (!native) return;
-    const items = await listOffline();
-    setOfflineSavedSet(new Set(items.filter((c) => c.seriesId === seriesId).map((c) => c.chapterNumber)));
-  }, [native, seriesId]);
-  useEffect(() => {
-    void refreshOfflineSaved();
-  }, [refreshOfflineSaved, completedTick]);
-  const offlineSeriesMeta = useMemo(
-    () => ({
-      coverUrl: seriesCoverUrl,
-      description: seriesDescription,
-      author: seriesAuthor,
-      status: seriesStatus,
-    }),
-    [seriesCoverUrl, seriesDescription, seriesAuthor, seriesStatus],
-  );
-  const allDownloadedNumbers = useMemo(
-    () => (chapters ?? []).filter((c) => c.downloaded && c.number != null).map((c) => c.number as number),
-    [chapters],
-  );
-  const handleSaveOffline = useCallback(
-    async (chapterNumber: number) => {
-      const filename = filenameByNumber.get(chapterNumber);
-      if (!filename || !readerChapters) return;
-      await downloadChapter({ seriesId, seriesTitle: readerChapters.title, chapterNumber, filename, ...offlineSeriesMeta });
-      void refreshOfflineSaved();
-    },
-    [filenameByNumber, readerChapters, downloadChapter, seriesId, refreshOfflineSaved, offlineSeriesMeta],
-  );
-  /** Batch-save many chapters for offline (a selection / whole series for a trip). */
-  const handleBulkSaveOffline = useCallback(
-    async (numbers: number[]) => {
-      if (!readerChapters) return;
-      const targets = numbers
-        .map((n) => {
-          const filename = filenameByNumber.get(n);
-          return filename ? { seriesId, seriesTitle: readerChapters.title, chapterNumber: n, filename, ...offlineSeriesMeta } : null;
-        })
-        .filter((t): t is NonNullable<typeof t> => t !== null);
-      await downloadMany(targets);
-      void refreshOfflineSaved();
-    },
-    [filenameByNumber, readerChapters, downloadMany, seriesId, refreshOfflineSaved, offlineSeriesMeta],
-  );
 
   // Opening a series kicks a stale-guarded source scan (backend skips providers
   // fetched within 15 min), and while the page is open its data re-pulls every
@@ -681,19 +611,6 @@ export function ChaptersSection({
                       <span className="tabular-nums opacity-80">({downloadedCount})</span>
                     </button>
                   )}
-                  {native && allDownloadedNumbers.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => void handleBulkSaveOffline(allDownloadedNumbers)}
-                      disabled={batch.active}
-                      title="Save the whole series to this device for offline reading"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-[11px] font-medium text-emerald-400 transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {batch.active ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudDownload className="h-3.5 w-3.5" />}
-                      {batch.active ? `Saving ${batch.done}/${batch.total}` : "Save series offline"}
-                      {!batch.active && <span className="tabular-nums opacity-80">({allDownloadedNumbers.length})</span>}
-                    </button>
-                  )}
                   {total > 0 && (
                     <button
                       type="button"
@@ -815,21 +732,6 @@ export function ChaptersSection({
                         Download
                       </button>
                     )}
-                    {native && (
-                      <button
-                        type="button"
-                        onClick={() => void handleBulkSaveOffline(selectedDownloadedNumbers)}
-                        disabled={selectedDownloadedNumbers.length === 0 || batch.active}
-                        title="Save the selected downloaded chapters to this device for offline reading"
-                        className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-[11px] font-medium text-emerald-400 transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {batch.active ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudDownload className="h-3.5 w-3.5" />}
-                        {batch.active ? `Saving ${batch.done}/${batch.total}` : "Save offline"}
-                        {!batch.active && selectedDownloadedNumbers.length > 0 && (
-                          <span className="tabular-nums opacity-80">({selectedDownloadedNumbers.length})</span>
-                        )}
-                      </button>
-                    )}
                     {canManage && (
                       <button
                         type="button"
@@ -896,13 +798,6 @@ export function ChaptersSection({
                             selecting={selecting}
                             selected={chapter.number != null && selected.has(chapter.number)}
                             onSelectToggle={handleSelectToggle}
-                            onSaveOffline={
-                              native && chapter.downloaded && chapter.number != null && filenameByNumber.has(chapter.number)
-                                ? () => void handleSaveOffline(chapter.number!)
-                                : undefined
-                            }
-                            offlineSaving={chapter.number != null && inFlight.has(chapterKeyFor(seriesId, chapter.number))}
-                            offlineSaved={chapter.number != null && offlineSavedSet.has(chapter.number)}
                           />
                         </Fragment>
                       );

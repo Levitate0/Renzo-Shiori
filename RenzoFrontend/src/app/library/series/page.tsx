@@ -1470,9 +1470,6 @@ function SeriesPageContent() {
               seriesId={series.id}
               paused={pausedDownloads}
               canManage={canManageDownloads}
-              seriesCoverUrl={displayThumbnail || undefined}
-              seriesDescription={series.description}
-              seriesAuthor={series.author}
             />
           </div>
 

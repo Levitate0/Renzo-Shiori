@@ -32,10 +32,7 @@ import { ImportProgressPill } from "@/components/comp/setup-wizard/import-progre
 import { ImportWizard } from "@/components/comp/import-wizard";
 import { FontLoader } from "@/components/ui/font-loader";
 import { SearchProvider } from "@/contexts/search-context";
-import { OfflineModeProvider } from "@/contexts/offline-mode-context";
 import { ServiceWorkerRegistrar } from "@/components/comp/service-worker-registrar";
-import { OfflineWatcher } from "@/components/comp/offline-watcher";
-import { OfflineDownloadPill } from "@/components/comp/offline-download-pill";
 import { VersionRefresher } from "@/components/comp/version-refresher";
 import { OneLinePaste } from "@/components/comp/one-line-paste";
 import { OnboardingWalkthrough } from "@/components/comp/onboarding/onboarding-walkthrough";
@@ -106,12 +103,9 @@ export default function RootLayout({
                 <SetupWizardProvider>
                   <ImportWizardProvider>
                     <SearchProvider>
-                      <OfflineModeProvider>
                         <FontLoader />
                         <ThemeSync />
                         <ServiceWorkerRegistrar />
-                        <OfflineWatcher />
-                        <OfflineDownloadPill />
                         <VersionRefresher />
                         <OneLinePaste />
                         <ClientSideSetupWizard />
@@ -120,7 +114,6 @@ export default function RootLayout({
                         <ImportWizard />
                         {children}
                         <Toaster position="top-center" richColors />
-                      </OfflineModeProvider>
                     </SearchProvider>
                   </ImportWizardProvider>
                 </SetupWizardProvider>
