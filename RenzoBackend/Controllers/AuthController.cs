@@ -573,6 +573,12 @@ public class AuthController : ControllerBase
         return $"{root}/tv";
     }
 
+    /// <summary>A real change of address on an account that has a password to prove.</summary>
+    internal static bool EmailChangeNeedsPassword(UserEntity user, string? newEmail) =>
+        newEmail != null
+        && !string.Equals(newEmail.Trim(), (user.Email ?? "").Trim(), StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrWhiteSpace(user.PasswordHash) && !string.IsNullOrWhiteSpace(user.Salt);
+
     /// <summary>
     /// PUT /api/auth/me - Update current user profile/avatar.
     /// Authenticated endpoint.
@@ -610,6 +616,22 @@ public class AuthController : ControllerBase
             && await _userQueryService.GetByEmailAsync(update.Email, token) is { } holder && holder.Id != user.Id)
         {
             return BadRequest(new { error = "That email address is used by another account" });
+        }
+        // The address is where resets go, so changing it is as good as changing the
+        // password: a borrowed session must not be able to (review finding 71).
+        if (EmailChangeNeedsPassword(user, update.Email))
+        {
+            string? ip = ClientIp();
+            if (_loginThrottle.GetLockRemaining(user.Username, ip) is { } locked)
+                return TooManyAttempts(locked);
+            if (string.IsNullOrEmpty(update.CurrentPassword)
+                || !_passwordService.VerifyPassword(update.CurrentPassword, user.PasswordHash!, user.Salt!))
+            {
+                if (string.IsNullOrEmpty(update.CurrentPassword))
+                    return BadRequest(new { error = "Enter your current password to change your email", passwordRequired = true });
+                _loginThrottle.RecordFailure(user.Username, ip);
+                return BadRequest(new { error = "Current password is incorrect", passwordRequired = true });
+            }
         }
 
         await _userCommandService.UpdateUserAsync(user,

@@ -41,6 +41,18 @@
   var NO_COINS = /\bnot enough\b|\binsufficient\b|\bneed more coins\b|\bdon'?t have enough\b|\blow balance\b|\bbalance is too low\b/i;
 
   function bodyText() { return document.body ? document.body.innerText : ""; }
+  // Readers' comments say "log in to read replies" too: not the site signing us out.
+  var COMMENTS = "[id*=comment],[class*=comment],[id*=disqus],[class*=disqus],textarea,[contenteditable=true]";
+  function signInText() {
+    var t = bodyText();
+    document.querySelectorAll(COMMENTS).forEach(function (e) { var x = e.innerText; if (x) t = t.split(x).join(" "); });
+    return t;
+  }
+  // A cookie/consent banner is a "dialog" with an OK button too; confirming it used
+  // up the one confirmation the purchase gets. Only a dialog about the buy counts.
+  var CONSENT = /\bcookies?\b|\bconsent\b|\bgdpr\b|\bprivacy\b|\btracking\b/i;
+  var ABOUT_BUY = /\b(unlock|buy|purchase|spend|coins?|points?|chapter|episode)\b/i;
+  function aboutBuy(t) { return ABOUT_BUY.test(t) && !CONSENT.test(t); }
   function count(re, t) { var g = new RegExp(re.source, "gi"); return (t.match(g) || []).length; }
 
   // Whether a button label reads as buying exactly one chapter with coins.
@@ -144,7 +156,8 @@
   function confirmInDialog() {
     var ds = dialogs();
     for (var i = 0; i < ds.length; i++) {
-      if (!dialogOk(label(ds[i]))) continue;
+      var dt = label(ds[i]);
+      if (!dialogOk(dt) || !aboutBuy(dt)) continue;
       var bs = ds[i].querySelectorAll("button,a,[role=button],input[type=submit],input[type=button]");
       for (var j = 0; j < bs.length; j++) {
         var b = bs[j], t = label(b);
@@ -173,7 +186,7 @@
         url: location.href,
         // Images alone prove nothing while a buy button is up (covers, ads).
         readable: all.length === 0 && readable(),
-        signedOut: SIGNED_OUT.test(t),
+        signedOut: SIGNED_OUT.test(signInText()),
         buttons: cs.slice(0, 4).map(function (c) { return c.t; }),
         price: priceFor(best),
         balance: balance(),
@@ -184,7 +197,7 @@
       if (!dry && !r.signedOut && best && !lowBalance && !r.limit) {
         window.confirm = function () { return true; };
         window.alert = function () { };
-        s = { clicked: true, button: best.t, noCoins: count(NO_COINS, t), signedOut: count(SIGNED_OUT, t) };
+        s = { clicked: true, button: best.t, noCoins: count(NO_COINS, t), signedOut: count(SIGNED_OUT, signInText()) };
         save(s);
         // Clicked just after this step answers: a site that reloads the page
         // on purchase would otherwise lose the answer along with the page.
@@ -206,7 +219,7 @@
       var m = new RegExp(".{0,80}(" + NO_COINS.source + ").{0,80}", "i").exec(now.replace(/\n+/g, " "));
       return JSON.stringify({ noCoins: true, text: m ? m[0].trim() : "" });
     }
-    if (count(SIGNED_OUT, now) > (s.signedOut || 0)) return "signedOut";
+    if (count(SIGNED_OUT, signInText()) > (s.signedOut || 0)) return "signedOut";
     if (step === "confirm") {
       if (s.confirmed) return null;
       var c = confirmInDialog();
@@ -327,6 +340,6 @@
   }
 
   // For the tests in autobuy.test.mjs; the page gains nothing from these.
-  window.__rzAutoBuyRules = { eligible: eligible, dialogOk: dialogOk, sameSite: sameSite, saidKind: saidKind, forChapter: forChapter, overLimit: overLimit, coinPrice: coinPrice };
+  window.__rzAutoBuyRules = { eligible: eligible, dialogOk: dialogOk, aboutBuy: aboutBuy, sameSite: sameSite, saidKind: saidKind, forChapter: forChapter, overLimit: overLimit, coinPrice: coinPrice };
   return true;
 })();

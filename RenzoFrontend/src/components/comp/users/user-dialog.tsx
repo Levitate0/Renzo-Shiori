@@ -45,6 +45,8 @@ export function EditUserDialog({ user, open, onOpenChange }: EditUserDialogProps
   const [level, setLevel] = useState<UserLevel>(user.level);
   const [isActive, setIsActive] = useState(user.isActive);
   const [email, setEmail] = useState(user.email ?? '');
+  // Your own reset address needs your password to change (finding 71; see /account).
+  const [currentPassword, setCurrentPassword] = useState('');
   const [removeAvatar, setRemoveAvatar] = useState(false);
   const [avatarBase64, setAvatarBase64] = useState<string | undefined>(undefined);
   const [avatarContentType, setAvatarContentType] = useState<string | undefined>(undefined);
@@ -60,6 +62,7 @@ export function EditUserDialog({ user, open, onOpenChange }: EditUserDialogProps
       setLevel(user.level);
       setIsActive(user.isActive);
       setEmail(user.email ?? '');
+      setCurrentPassword('');
       setRemoveAvatar(false);
       setAvatarBase64(undefined);
       setAvatarContentType(undefined);
@@ -147,7 +150,7 @@ export function EditUserDialog({ user, open, onOpenChange }: EditUserDialogProps
         // Self-edits go through /api/auth/me: the /api/users/{id} route is
         // admin-only, so a regular user editing their own avatar/email would
         // otherwise be rejected. Level/active are never self-editable anyway.
-        await userService.updateMe(updateData);
+        await userService.updateMe(emailNeedsPassword ? { ...updateData, currentPassword } : updateData);
       } else {
         await updateUser.mutateAsync({ id: user.id, data: updateData });
       }
@@ -162,6 +165,7 @@ export function EditUserDialog({ user, open, onOpenChange }: EditUserDialogProps
   };
 
   const isSelf = currentUser?.id === user.id;
+  const emailNeedsPassword = isSelf && user.hasPassword && (user.email ?? '') !== email.trim();
   const isCurrentUserOwner = currentUser?.level === UserLevel.Owner;
   const isTargetOwner = user.level === UserLevel.Owner;
 
@@ -187,7 +191,7 @@ export function EditUserDialog({ user, open, onOpenChange }: EditUserDialogProps
         </DialogHeader>
         <div className="space-y-4 py-4">
           {error && (
-            <div className="p-3 text-sm text-red-500 bg-red-50 dark:bg-red-950 rounded-md">
+            <div className="p-3 text-sm text-red-500 bg-red-950 rounded-md">
               {error}
             </div>
           )}
@@ -266,6 +270,16 @@ export function EditUserDialog({ user, open, onOpenChange }: EditUserDialogProps
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
+            {emailNeedsPassword && (
+              <Input
+                type="password"
+                autoComplete="current-password"
+                placeholder="Current password"
+                aria-label="Current password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+              />
+            )}
             <p className="text-xs text-muted-foreground">
               Password-reset links are sent here. Leave empty to disable email reset for this account.
             </p>

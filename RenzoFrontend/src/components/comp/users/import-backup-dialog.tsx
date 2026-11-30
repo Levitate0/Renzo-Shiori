@@ -52,7 +52,7 @@ export function ImportBackupDialog({
     >
       <div className="space-y-4 py-1">
         {error && (
-          <div className="rounded-md bg-red-50 p-3 text-sm text-red-500 dark:bg-red-950">{error}</div>
+          <div className="rounded-md p-3 text-sm text-red-500 bg-red-950">{error}</div>
         )}
 
         {result ? (

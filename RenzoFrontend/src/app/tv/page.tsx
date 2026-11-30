@@ -207,7 +207,7 @@ export default function TvPairingPage() {
                a mistyped/overheard code and a permanent session. */
             <div className="space-y-4">
               {error && (
-                <div className="rounded-md bg-red-50 p-3 text-sm text-red-500 dark:bg-red-950">
+                <div className="rounded-md p-3 text-sm text-red-500 bg-red-950">
                   {error}
                 </div>
               )}
@@ -264,7 +264,7 @@ export default function TvPairingPage() {
           ) : (
             <form onSubmit={(e) => void handleLookup(e)} className="space-y-4">
               {error && (
-                <div className="rounded-md bg-red-50 p-3 text-sm text-red-500 dark:bg-red-950">
+                <div className="rounded-md p-3 text-sm text-red-500 bg-red-950">
                   {error}
                 </div>
               )}

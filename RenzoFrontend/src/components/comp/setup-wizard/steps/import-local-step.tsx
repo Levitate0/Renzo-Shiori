@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { CheckCircle, AlertCircle, Circle } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   useSetupWizardScanLocalFiles,
   useSetupWizardInstallExtensions,
@@ -171,6 +172,10 @@ export function ImportLocalStep({ setError, setIsLoading, setCanProgress, onProc
   const completedJobsRef = useRef<Set<JobType>>(new Set());
   const processingJobRef = useRef<JobType | null>(null);
   const hasStartedRef = useRef(false);
+  // The step to restart after a failure (-1: the server status check itself), or null.
+  const [retryIndex, setRetryIndex] = useState<number | null>(null);
+  // Bumped to re-run the mount-time status check after it failed.
+  const [startAttempt, setStartAttempt] = useState(0);
 
   const scanMutation = useSetupWizardScanLocalFiles();
   const installMutation = useSetupWizardInstallExtensions();
@@ -210,6 +215,7 @@ export function ImportLocalStep({ setError, setIsLoading, setCanProgress, onProc
         console.error(`Failed to trigger next action after ${jobType}:`, error);
         setError(`Failed to continue after ${jobType === JobType.ScanLocalFiles ? 'scan' : jobType === JobType.InstallAdditionalExtensions ? 'install' : 'search'}`);
         setCurrentActionIndex(-1);
+        setRetryIndex(WATCHED_JOB_TYPES.indexOf(jobType) + 1);
       } finally {
         processingJobRef.current = null;
       }
@@ -223,6 +229,7 @@ export function ImportLocalStep({ setError, setIsLoading, setCanProgress, onProc
     console.error(`Job failed: ${jobType}`, error);
     setError(`Action failed: ${error}`);
     setCurrentActionIndex(-1);
+    setRetryIndex(WATCHED_JOB_TYPES.indexOf(jobType));
     processingJobRef.current = null;
   }, [setError]);
 
@@ -336,6 +343,7 @@ export function ImportLocalStep({ setError, setIsLoading, setCanProgress, onProc
       } catch { /* server still unreachable — fall through to the error */ }
       setError(`Failed to start ${label} process`);
       setCurrentActionIndex(-1);
+      setRetryIndex(index);
       hasStartedRef.current = false; // Reset on error to allow retry
     });
   }, [scanMutation, installMutation, searchMutation, statusMutation, attachToInFlight, titleOnly, setError]);
@@ -408,11 +416,20 @@ export function ImportLocalStep({ setError, setIsLoading, setCanProgress, onProc
       })
       .catch(() => {
         onProcessStarted?.();
-        setError('Could not reach the server to check import status. Close the wizard and try again.');
-        hasStartedRef.current = false; // allow a reopened wizard to retry
+        setError('Could not reach the server to check import status.');
+        hasStartedRef.current = false; // allow Retry (or a reopened wizard) to run this again
+        setRetryIndex(-1);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // Empty dependency array - only run once on mount
+  }, [startAttempt]); // once on mount, and again on Retry
+
+  const retry = () => {
+    const index = retryIndex;
+    setRetryIndex(null);
+    setError(null);
+    if (index === -1) setStartAttempt((n) => n + 1);
+    else if (index != null) triggerAction(index);
+  };
 
   // Update loading and progress states
   useEffect(() => {
@@ -463,6 +480,10 @@ export function ImportLocalStep({ setError, setIsLoading, setCanProgress, onProc
               <CheckCircle />
               <span>Series process completed successfully</span>
             </div>
+          )}
+
+          {retryIndex != null && currentActionIndex < 0 && (
+            <Button variant="outline" size="sm" onClick={retry}>Retry</Button>
           )}
         </div>
       </div>

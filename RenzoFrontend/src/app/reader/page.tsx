@@ -55,6 +55,7 @@ interface Segment {
   streaming: boolean;              // library chapter not downloaded — pages come live from the source
   filename: string | null;         // archive filename when downloaded
   pages: ReaderPageDims[] | null;  // exact per-page dims (downloaded library chapters)
+  locked?: boolean;                // paid: never on screen, only tells infinite scroll why it stopped
 }
 
 // Rebindable reader actions. `nextPage`/`prevPage` navigate WITHIN a chapter
@@ -239,6 +240,12 @@ const APPEND_BACKOFF_MS = 2_000;
 
 type Attempt<T> = { timedOut: true } | { timedOut: false; value: T };
 
+// Progress is stored as the 1-based page seen / page count, so the page to
+// reopen on is that page, zero-based: floor(progress * count) was one past it.
+function resumePage(progress: number, pageCount: number): number {
+  return Math.min(pageCount - 1, Math.max(0, Math.round(progress * pageCount) - 1));
+}
+
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<Attempt<T>> {
   return Promise.race([
     work.then((value) => ({ timedOut: false as const, value })),
@@ -418,10 +425,16 @@ function ReaderInner() {
   const pauseAtBreaksRef = useRef(settings.pauseAtBreaks);
   useEffect(() => { pauseAtBreaksRef.current = settings.pauseAtBreaks; }, [settings.pauseAtBreaks]);
   const progressSentRef = useRef<{ key: string; page: number; at: number }>({ key: "", page: -1, at: 0 });
+  // The rate-limited position still owed to the server (see reportProgressFor).
+  const progressTrailRef = useRef<number | undefined>(undefined);
   // Progress reporting is "armed" a moment after a chapter loads, so the position
   // churn during initial layout/resume doesn't get written as real reading.
   const progressArmedAtRef = useRef(0);
   const markedReadRef = useRef<Set<number>>(new Set());
+  // Chapters seen at some page before their last. Arriving straight on the last
+  // page (scrolling up into the previous chapter, or "open at end") is not reading
+  // it, so it only completes a chapter that was read up to there.
+  const readBeforeEndRef = useRef<Set<string>>(new Set());
   const appendLockRef = useRef(false);
   // Set once infinite scroll can't append further (end of series, or the next
   // chapter is locked) so it stops retrying on every scroll frame.
@@ -448,6 +461,8 @@ function ReaderInner() {
   // Shown once appending has given up, so "the next chapter won't load" reads as
   // a failure with a retry rather than as an spinner that never resolves.
   const [appendFailed, setAppendFailed] = useState(false);
+  // The paid chapter infinite scroll stopped at, if it stopped at one.
+  const [appendLocked, setAppendLocked] = useState<Segment | null>(null);
   const [prepending, setPrepending] = useState(false);
   // scrollHeight captured just before a prepend, so the layout effect can add the
   // inserted height back to scrollTop and keep the viewport visually anchored.
@@ -532,8 +547,12 @@ function ReaderInner() {
     if (!seriesId) return null;
     const ch = await freshChapters();
     const target = ch?.chapters.find((c) => c.number === num);
-    if (!target || target.locked) return null; // don't roll a locked chapter into the scroll
+    if (!target) return null;
     const name = target.name || `Chapter ${num}`;
+    // Don't roll a locked chapter into the scroll — but say it's locked, so the
+    // caller stops there instead of reporting a failed load.
+    const locked: Segment = { key: `lib:${num}`, chapterNumber: num, previewIndex: null, name, pageCount: 0, streaming: true, filename: null, pages: null, locked: true };
+    if (target.locked) return locked;
     if (target.filename) {
       // A downloaded file that can't be opened (removed, unreadable archive)
       // streams the chapter instead of stalling infinite scroll on an error.
@@ -543,6 +562,7 @@ function ReaderInner() {
       }
     }
     const sp = await readerService.streamPages(seriesId, num);
+    if (sp.locked) return locked;
     return { key: `lib:${num}`, chapterNumber: num, previewIndex: null, name, pageCount: sp.pageCount, streaming: true, filename: null, pages: null };
   }, [seriesId, freshChapters]);
 
@@ -595,6 +615,7 @@ function ReaderInner() {
       appendRetryAtRef.current = 0;
       prependRetryAtRef.current = 0;
       setAppendFailed(false);
+      setAppendLocked(null);
       prependAdjustRef.current = null;
       progressArmedAtRef.current = Date.now() + 1200;
       loadedDimsRef.current.clear();
@@ -693,7 +714,7 @@ function ReaderInner() {
             }
             setPageCount(sp.pageCount);
             if (target.progress > 0 && target.progress < 1 && sp.pageCount > 0) {
-              const resume = Math.min(sp.pageCount - 1, Math.floor(target.progress * sp.pageCount));
+              const resume = resumePage(target.progress, sp.pageCount);
               setCurrentPage(resume);
               resumePageRef.current = resume;
             }
@@ -703,7 +724,7 @@ function ReaderInner() {
             setPageCount(ci.pageCount);
             // Resume where the user left off (not at 100%)
             if (target.progress > 0 && target.progress < 1 && ci.pageCount > 0) {
-              const resume = Math.min(ci.pageCount - 1, Math.floor(target.progress * ci.pageCount));
+              const resume = resumePage(target.progress, ci.pageCount);
               setCurrentPage(resume);
               resumePageRef.current = resume;
             }
@@ -1037,19 +1058,29 @@ function ReaderInner() {
   // ── Progress reporting (library only) ─────────────────────────────────
   const reportProgressFor = useCallback((chapNum: number | null, filename: string | null, page0: number, total: number) => {
     if (isPreview || !seriesId || chapNum == null || total === 0) return;
+    const page1 = page0 + 1;
+    const key = String(chapNum);
+    if (page1 < total) readBeforeEndRef.current.add(key); // even during the churn below
     // Ignore the position churn right after a chapter opens (layout + resume jump).
     if (Date.now() < progressArmedAtRef.current) return;
 
-    const page1 = page0 + 1;
-    const key = String(chapNum);
     const last = progressSentRef.current;
     if (last.key === key && last.page === page1) return; // position unchanged
 
     const now = Date.now();
     const atEnd = page1 >= total;
+    const completes = settings.autoMarkRead && atEnd && (total === 1 || readBeforeEndRef.current.has(key));
     // Rate-limit writes within a chapter so scrolling (either direction) doesn't
     // spam; the end is always reported so completion isn't missed.
-    if (last.key === key && !atEnd && now - last.at < 800) return;
+    // A skipped position is sent once the window closes: dropping it outright
+    // left the saved position pages behind wherever a quick scroll stopped.
+    // (A pending one is always for last.key; another chapter's is left to send.)
+    if (last.key === key) window.clearTimeout(progressTrailRef.current);
+    if (last.key === key && !atEnd && now - last.at < 800) {
+      progressTrailRef.current = window.setTimeout(
+        () => reportProgressFor(chapNum, filename, page0, total), 800 - (now - last.at));
+      return;
+    }
     progressSentRef.current = { key, page: page1, at: now };
 
     const progress = Math.min(1, page1 / total);
@@ -1058,13 +1089,13 @@ function ReaderInner() {
     setChapters((prev) => prev && {
       ...prev,
       chapters: prev.chapters.map((c) => c.number === chapNum
-        ? { ...c, progress: c.isCompleted ? c.progress : progress, isCompleted: c.isCompleted || (settings.autoMarkRead && atEnd) }
+        ? { ...c, progress: c.isCompleted ? c.progress : progress, isCompleted: c.isCompleted || completes }
         : c),
     });
-    if (settings.autoMarkRead && atEnd) markedReadRef.current.add(chapNum);
+    if (completes) markedReadRef.current.add(chapNum);
     // The setting travels with it: the server used to complete the chapter at
     // the last page whatever it said (review finding 52).
-    void readerService.setProgress(seriesId, chapNum, page1, total, filename ?? undefined, settings.autoMarkRead)
+    void readerService.setProgress(seriesId, chapNum, page1, total, filename ?? undefined, completes)
       .catch(() => { /* transient */ });
   }, [isPreview, seriesId, settings.autoMarkRead]);
 
@@ -1362,6 +1393,10 @@ function ReaderInner() {
         // A timeout is "not yet", not "never" — back off and let a later scroll
         // retry, rather than killing infinite scroll for the whole session.
         if (attempt.timedOut) failed();
+        else if (attempt.value?.locked) {
+          appendStoppedRef.current = true;
+          setAppendLocked(attempt.value);
+        }
         else if (attempt.value && attempt.value.pageCount > 0) {
           const next = attempt.value;
           appendFailuresRef.current = 0;
@@ -1425,6 +1460,7 @@ function ReaderInner() {
           if (px?.number != null) { hasCandidate = true; attempt = await withTimeout(buildLibrarySeg(px.number), APPEND_TIMEOUT_MS); }
         }
         if (attempt.timedOut) failed();
+        else if (attempt.value?.locked) prependStoppedRef.current = true;
         else if (attempt.value && attempt.value.pageCount > 0) {
           const prev = attempt.value;
           prependFailuresRef.current = 0;
@@ -2078,6 +2114,22 @@ function ReaderInner() {
               </div>
             </div>
           )}
+          {settings.infiniteScroll && !appending && appendLocked && (
+            // Mirrors the opening chapter's buy screen: open it to see that screen.
+            <div className="fixed bottom-16 left-1/2 z-20 -translate-x-1/2">
+              <div className="flex items-center gap-2 rounded-full border border-violet-400/30 bg-black/80 px-3 py-1.5 text-xs font-medium text-white/90 backdrop-blur">
+                <Lock className="h-3.5 w-3.5 text-violet-400" />
+                {appendLocked.name} is a paid chapter
+                <button
+                  type="button"
+                  className="rounded-full bg-white/10 px-2 py-0.5 font-semibold text-white hover:bg-white/20"
+                  onClick={(e) => { e.stopPropagation(); setOpeningLabel(appendLocked.name); setChapterNumber(appendLocked.chapterNumber); }}
+                >
+                  Open
+                </button>
+              </div>
+            </div>
+          )}
           {settings.infiniteScroll && !appending && appendFailed && (
             <div className="fixed bottom-16 left-1/2 z-20 -translate-x-1/2">
               <div className="flex items-center gap-2 rounded-full border border-red-400/30 bg-black/80 px-3 py-1.5 text-xs font-medium text-white/90 backdrop-blur">
@@ -2353,12 +2405,21 @@ function ReaderInner() {
           libraryChapters={chapters?.chapters ?? null}
           currentNumber={activeChapterNumber}
           onClose={() => setChaptersOpen(false)}
+          // chapterNumber stays the OPENING chapter while infinite scroll moves on,
+          // so picking it again must scroll back to it (or reload it once pruned
+          // out of the strip) instead of doing nothing.
           onPickLibrary={(num) => {
-            if (num !== chapterNumber) { setOpeningLabel(null); setChapterNumber(num); }
+            const k = isContinuous ? segments.findIndex((s) => s.chapterNumber === num) : -1;
+            if (k >= 0) pageRefs.current.get(segOffsets[k] ?? 0)?.scrollIntoView();
+            else if (num !== chapterNumber) { setOpeningLabel(null); setChapterNumber(num); }
+            else if (isContinuous) { restoredRef.current = null; setReloadNonce((n) => n + 1); }
             setChaptersOpen(false);
           }}
           onPickPreview={(idx) => {
-            if (idx !== previewChapterIndex) { setOpeningLabel(null); setPreviewChapterIndex(idx); }
+            const k = isContinuous ? segments.findIndex((s) => s.previewIndex === idx) : -1;
+            if (k >= 0) pageRefs.current.get(segOffsets[k] ?? 0)?.scrollIntoView();
+            else if (idx !== previewChapterIndex) { setOpeningLabel(null); setPreviewChapterIndex(idx); }
+            else if (isContinuous) { restoredRef.current = null; setReloadNonce((n) => n + 1); }
             setChaptersOpen(false);
           }}
         />

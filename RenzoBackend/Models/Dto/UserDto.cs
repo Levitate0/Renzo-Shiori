@@ -96,6 +96,13 @@ public class UpdateUserDto
     public string? Email { get; set; }
 
     /// <summary>
+    /// Required by PUT /api/auth/me to change the email of an account that has a
+    /// password: the address is where password resets go.
+    /// </summary>
+    [JsonPropertyName("currentPassword")]
+    public string? CurrentPassword { get; set; }
+
+    /// <summary>
     /// Per-user UI preferences (theme/accent) as a JSON string. Null leaves it
     /// unchanged; any user may set their own via PUT /api/auth/me.
     /// </summary>

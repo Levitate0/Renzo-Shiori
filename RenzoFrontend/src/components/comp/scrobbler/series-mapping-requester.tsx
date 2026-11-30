@@ -94,7 +94,7 @@ export function SeriesMappingRequester({ open, onOpenChange, provider }: SeriesM
               {/* Needs Attention - Only Unmatched */}
               {needsAttention.length > 0 && (
                 <div>
-                  <h3 className="text-sm font-semibold text-amber-500 dark:text-amber-400 mb-2">
+                  <h3 className="text-sm font-semibold text-amber-400 mb-2">
                     ⚠ Needs Attention ({needsAttention.length})
                   </h3>
                   <div className="rounded-md border">

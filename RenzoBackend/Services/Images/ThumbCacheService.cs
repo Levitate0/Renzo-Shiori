@@ -5,6 +5,7 @@ using RenzoBackend.Models.Abstractions;
 using RenzoBackend.Models.Database;
 using RenzoBackend.Services.Bridge;
 using RenzoBackend.Services.Images.Providers;
+using RenzoBackend.Utils;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -25,10 +26,13 @@ namespace RenzoBackend.Services.Images
         private readonly CacheOptions _options;
         private readonly List<IImageProvider> _imageProviders;
 
-        private readonly static Dictionary<string, string> _urlCache = new Dictionary<string, string>();
-        private readonly static Dictionary<string, EtagCacheEntity> _etagCache = new Dictionary<string,EtagCacheEntity>();
-        private readonly static SemaphoreSlim _urlLock = new SemaphoreSlim(1);
-        private readonly static SemaphoreSlim _eTagLock = new SemaphoreSlim(1);
+        // url -> image key. Keys never change once minted, so a stale entry is harmless.
+        // shortcut: dropped wholesale past MaxCachedUrls; an LRU if that ever shows up in DB load.
+        private const int MaxCachedUrls = 100_000;
+        private static readonly ConcurrentDictionary<string, string> _urlCache = new();
+        // Only a url being MINTED is locked, and only that url: one global lock across
+        // the DB calls made every cover on every page wait behind every other.
+        private static readonly KeyedAsyncLock _mintLock = new();
 
         public ThumbCacheService(IOptions<CacheOptions> options,
             ILogger<ThumbCacheService> logger,
@@ -46,50 +50,50 @@ namespace RenzoBackend.Services.Images
             _imageProviders = imageProviders.ToList();
         }
 
+        // Read fresh each time (Key is the primary key): the old copy kept every row
+        // forever and served a stale Etag/Extension after the image was refreshed.
         public async ValueTask<EtagCacheEntity?> GetEtagAsync(string key, CancellationToken token = default)
         {
-            await _eTagLock.WaitAsync(token).ConfigureAwait(false);
-            try
+            EtagCacheEntity? c = await _db.ETagCache.AsNoTracking().FirstOrDefaultAsync(e => e.Key == key, token).ConfigureAwait(false);
+            if (c == null)
+                _logger.LogWarning("ETag with key {key} not found in cache.", key);
+            return c;
+        }
+
+        private static void Remember(string url, string key)
+        {
+            if (_urlCache.Count >= MaxCachedUrls)
+                _urlCache.Clear();
+            _urlCache[url] = key;
+        }
+
+        private async Task<string?> MintKeyAsync(string url, CancellationToken token)
+        {
+            using (await _mintLock.LockAsync(url, token).ConfigureAwait(false))
             {
-                if (!_etagCache.ContainsKey(key))
-                {
-                    EtagCacheEntity? c = await _db.ETagCache.AsNoTracking().FirstOrDefaultAsync(e => e.Key == key, token).ConfigureAwait(false);
-                    if (c == null)
-                    {
-                        _logger.LogWarning("ETag with key {key} not found in cache.", key);
-                        return null;
-                    }
-                    _etagCache[key] = c;
-                }
-                return _etagCache[key];
-            }
-            finally
-            {
-                _eTagLock.Release();
+                if (_urlCache.TryGetValue(url, out string? k))
+                    return k;
+                EtagCacheEntity? c = await AddInternalUrlAsync(url, null, token).ConfigureAwait(false); // re-checks the DB first
+                if (c == null)
+                    return null;
+                Remember(url, c.Key);
+                return c.Key;
             }
         }
+
         public async ValueTask<string> GetKeyAsync(string url, CancellationToken token = default)
         {
-            await _urlLock.WaitAsync(token).ConfigureAwait(false);
-            try
+            if (string.IsNullOrEmpty(url))
+                return string.Empty;
+            if (_urlCache.TryGetValue(url, out string? k))
+                return k;
+            EtagCacheEntity? c = await _db.ETagCache.AsNoTracking().FirstOrDefaultAsync(e => e.Url == url, token).ConfigureAwait(false);
+            if (c != null)
             {
-                if (string.IsNullOrEmpty(url))
-                    return string.Empty;
-                if (!_urlCache.ContainsKey(url))
-                {
-                    EtagCacheEntity? c = await _db.ETagCache.AsNoTracking().FirstOrDefaultAsync(e => e.Url == url, token).ConfigureAwait(false);
-                    if (c == null)
-                        c = await AddInternalUrlAsync(url, null, token).ConfigureAwait(false);
-                    if (c == null)
-                        return string.Empty;
-                    _urlCache[url] = c!.Key;
-                }
-                return _urlCache[url];
+                Remember(url, c.Key);
+                return c.Key;
             }
-            finally
-            {
-                _urlLock.Release();
-            }
+            return await MintKeyAsync(url, token).ConfigureAwait(false) ?? string.Empty;
         }
         public async ValueTask PopulateThumbsAsync(IThumb thumb, string prefix = "/api/image/", CancellationToken token = default)
         {
@@ -97,67 +101,41 @@ namespace RenzoBackend.Services.Images
         }
         public async ValueTask PopulateThumbsAsync(IEnumerable<IThumb> thumbs, string prefix = "/api/image/", CancellationToken token = default)
         {
-            List<EtagCacheEntity> etags = [];
-            await _urlLock.WaitAsync(token).ConfigureAwait(false);
-            try
+            List<IThumb> missing = [];
+            foreach (IThumb? t in thumbs.ToList())
             {
-                List<IThumb> all = thumbs.ToList();
-                foreach(IThumb t in thumbs.ToList())
-                {
-                    string? url = t?.ThumbnailUrl;
-                    if (t==null || string.IsNullOrEmpty(url))
-                    {
-                        all.Remove(t);
-                        continue;
-                    }
-                    if (_urlCache.TryGetValue(url, out string k))
-                    {
-                        t.ThumbnailUrl = prefix + k;
-                        all.Remove(t);
-                    }
-                }
-                Dictionary<string, List<IThumb>> allUrl = all.GroupBy(a => a.ThumbnailUrl, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+                if (t == null || string.IsNullOrEmpty(t.ThumbnailUrl))
+                    continue;
+                if (_urlCache.TryGetValue(t.ThumbnailUrl, out string? k))
+                    t.ThumbnailUrl = prefix + k;
+                else
+                    missing.Add(t);
+            }
+            if (missing.Count == 0)
+                return;
 
-                etags = await _db.ETagCache.AsNoTracking().Where(e => allUrl.Keys.Contains(e.Url)).ToListAsync(token).ConfigureAwait(false);                
-                foreach(EtagCacheEntity m in etags)
+            Dictionary<string, List<IThumb>> byUrl = missing.GroupBy(a => a.ThumbnailUrl, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            List<EtagCacheEntity> found = await _db.ETagCache.AsNoTracking().Where(e => byUrl.Keys.Contains(e.Url)).ToListAsync(token).ConfigureAwait(false);
+            foreach (EtagCacheEntity m in found)
+            {
+                if (!byUrl.Remove(m.Url, out List<IThumb>? ts))
+                    continue; // a duplicate row for a url already handled
+                foreach (IThumb t in ts)
                 {
-                    List<IThumb> allT = allUrl[m.Url];
-                    foreach (IThumb t in allT)
-                    {
-                        _urlCache[t.ThumbnailUrl] = m!.Key;
-                        t.ThumbnailUrl = prefix + m!.Key;
-                        all.Remove(t);
-                    }
-                }
-
-                foreach (IThumb t in all)
-                {
-                    EtagCacheEntity? ee = await AddInternalUrlAsync(t.ThumbnailUrl, null, token).ConfigureAwait(false);
-                    if (ee == null)
-                        continue;
-                    _urlCache[t.ThumbnailUrl] = ee!.Key;
-                    t.ThumbnailUrl = prefix + ee!.Key;
-                    etags.Add(ee!);
+                    Remember(t.ThumbnailUrl, m.Key);
+                    t.ThumbnailUrl = prefix + m.Key;
                 }
             }
-            finally
+            foreach (List<IThumb> ts in byUrl.Values)
             {
-                _urlLock.Release();
-            }
-            if (etags.Count > 0)
-            {
-                await _eTagLock.WaitAsync(token).ConfigureAwait(false);
-                try
+                string? key = await MintKeyAsync(ts[0].ThumbnailUrl, token).ConfigureAwait(false);
+                if (key == null)
+                    continue;
+                foreach (IThumb t in ts)
                 {
-                    foreach (EtagCacheEntity eee in etags)
-                    {
-                        if (!_etagCache.ContainsKey(eee.Key))
-                            _etagCache[eee.Key] = eee;
-                    }
-                }
-                finally
-                {
-                    _eTagLock.Release();
+                    Remember(t.ThumbnailUrl, key);
+                    t.ThumbnailUrl = prefix + key;
                 }
             }
         }
@@ -257,24 +235,34 @@ namespace RenzoBackend.Services.Images
             return null;
         }
 
-        public async Task UpdateAllCacheWithRemoteAsync(CancellationToken token = default)
+        /// <summary>
+        /// Drops image keys minted over 30 days ago whose image was never fetched. Every
+        /// browse row mints one, so the table grew without bound (~440k of ~455k rows
+        /// never fetched). A pruned url just gets a fresh key the next time it is shown.
+        /// Batched so the SQLite write lock is never held for long.
+        /// </summary>
+        public async Task<int> PruneNeverFetchedAsync(CancellationToken token = default)
         {
-            DateTime now = DateTime.UtcNow;
-            List<EtagCacheEntity> caches = await _db.ETagCache.Where(a=>a.NextUpdateUTC<now).ToListAsync(token).ConfigureAwait(false);
-            var httpClient = _factory.CreateClient(nameof(ThumbCacheService));
-            foreach (EtagCacheEntity cache in caches)
+            DateTime cutoff = DateTime.UtcNow.AddDays(-30);
+            int total = 0;
+            while (true)
             {
-                IImageProvider? provider = GetProviderForUrl(cache.Url);
-                if (provider is UrlImageProvider urlImageProvider)
-                    await urlImageProvider.UpdateCacheWithRemoteAsync(cache, httpClient, token).ConfigureAwait(false);
-                else
-                {
-                    cache.NextUpdateUTC = DateTime.UtcNow.Add(TimeSpan.FromDays(_options.AgeInDays > 0 ? _options.AgeInDays : 1));
-                    await _db.SaveChangesAsync(token).ConfigureAwait(false);
-                }
+                List<string> keys = await _db.ETagCache.AsNoTracking()
+                    .Where(e => (e.Extension == null || e.Extension == "") && e.NextUpdateUTC < cutoff)
+                    .Select(e => e.Key).Take(2000).ToListAsync(token).ConfigureAwait(false);
+                if (keys.Count == 0)
+                    break;
+                total += await _db.ETagCache.Where(e => keys.Contains(e.Key)).ExecuteDeleteAsync(token).ConfigureAwait(false);
+                await Task.Delay(200, token).ConfigureAwait(false);
             }
+            if (total > 0)
+            {
+                _urlCache.Clear(); // it may hold urls whose key was just deleted
+                _logger.LogInformation("Pruned {Count} image keys that were never fetched", total);
+            }
+            return total;
         }
-       
+
         /// <summary>True when this url's image is already in the file cache.</summary>
         public async Task<bool> IsCachedAsync(string url, CancellationToken token = default)
         {

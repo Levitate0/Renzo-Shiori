@@ -60,6 +60,10 @@ public class RenzoJsonService
                     string jsonContent = await File.ReadAllTextAsync(renzoJsonPath, token).ConfigureAwait(false);
                     existingSnapshot = JsonSerializer.Deserialize<ImportSeriesSnapshot>(jsonContent);
                 }
+                catch (JsonException ex)
+                {
+                    SetAside(renzoJsonPath, ex);
+                }
                 catch (Exception ex)
                 {
                     // Previously this warned and carried on, which handed the caller
@@ -78,7 +82,8 @@ public class RenzoJsonService
             ImportSeriesSnapshot newSnapshot = modifyFunc(existingSnapshot);
 
             // Write atomically (temp file then rename)
-            await WriteAtomicallyAsync(seriesFolder, renzoJsonPath, newSnapshot, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            WriteAtomicallySync(seriesFolder, renzoJsonPath, newSnapshot);
         }
     }
 
@@ -102,6 +107,10 @@ public class RenzoJsonService
                 {
                     string jsonContent = File.ReadAllText(renzoJsonPath);
                     existingSnapshot = JsonSerializer.Deserialize<ImportSeriesSnapshot>(jsonContent);
+                }
+                catch (JsonException ex)
+                {
+                    SetAside(renzoJsonPath, ex);
                 }
                 catch (Exception ex)
                 {
@@ -212,15 +221,24 @@ public class RenzoJsonService
         return renzoPath;
     }
 
-    private async Task WriteAtomicallyAsync(string seriesFolder, string renzoJsonPath, ImportSeriesSnapshot snapshot, CancellationToken token)
+    /// <summary>
+    /// A file that reads fine but does not parse (truncated, garbled) would refuse every
+    /// later write forever. Keep it beside the original for hand recovery and let the
+    /// caller start fresh. A failed READ (I/O, mount gone) still refuses, as above.
+    /// </summary>
+    private void SetAside(string renzoJsonPath, JsonException ex)
     {
-        if (!Directory.Exists(seriesFolder))
-            Directory.CreateDirectory(seriesFolder);
+        string aside = $"{renzoJsonPath}.corrupt-{DateTime.UtcNow:yyyyMMddHHmmss}";
+        File.Move(renzoJsonPath, aside); // throws (so the write is refused) if it cannot be kept
+        _logger.LogError(ex, "renzo.json at {Path} is not valid JSON; kept it as {Aside} and starting a new one", renzoJsonPath, aside);
+    }
 
-        string tempPath = renzoJsonPath + ".tmp";
-        string jsonContent = JsonSerializer.Serialize(snapshot, JsonOptions);
-        await File.WriteAllTextAsync(tempPath, jsonContent, token).ConfigureAwait(false);
-        File.Move(tempPath, renzoJsonPath, overwrite: true);
+    // Flushed to disk before the rename, so a crash cannot leave a renamed but empty file.
+    private static void WriteDurably(string tempPath, string jsonContent)
+    {
+        using var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        using (var w = new StreamWriter(fs, leaveOpen: true)) w.Write(jsonContent);
+        fs.Flush(flushToDisk: true);
     }
 
     private static void WriteAtomicallySync(string seriesFolder, string renzoJsonPath, ImportSeriesSnapshot snapshot)
@@ -230,7 +248,7 @@ public class RenzoJsonService
 
         string tempPath = renzoJsonPath + ".tmp";
         string jsonContent = JsonSerializer.Serialize(snapshot, JsonOptions);
-        File.WriteAllText(tempPath, jsonContent);
+        WriteDurably(tempPath, jsonContent);
         File.Move(tempPath, renzoJsonPath, overwrite: true);
     }
 }

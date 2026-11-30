@@ -15,7 +15,7 @@ namespace RenzoBackend.Services.Background
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly ILogger<JobScheduledHostedService> _logger;
         private readonly JobsSettings _settings;
-        private readonly ConcurrentBag<Task> _inFlightSchedulingTasks = new();
+        private readonly ConcurrentDictionary<Task, byte> _inFlightSchedulingTasks = new(); // removed on completion: a bag kept every task ever run
 
         public JobScheduledHostedService(IServiceScopeFactory scopeFactory, ILogger<JobScheduledHostedService> logger,
             JobsSettings settings)
@@ -34,8 +34,9 @@ namespace RenzoBackend.Services.Background
                 try
                 {
                     var processingTask = ProcessScheduledJobsAsync(stoppingToken);
-                    _inFlightSchedulingTasks.Add(processingTask);
-                    await processingTask.ConfigureAwait(false);
+                    _inFlightSchedulingTasks.TryAdd(processingTask, 0);
+                    try { await processingTask.ConfigureAwait(false); }
+                    finally { _inFlightSchedulingTasks.TryRemove(processingTask, out _); }
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -61,7 +62,7 @@ namespace RenzoBackend.Services.Background
             
             try
             {
-                await Task.WhenAll(_inFlightSchedulingTasks).WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+                await Task.WhenAll(_inFlightSchedulingTasks.Keys).WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
             }
             catch (TimeoutException)
             {

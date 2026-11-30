@@ -72,7 +72,7 @@ export default function UsersPage() {
               </DialogHeader>
               <div className="space-y-4 py-4">
                 {createError && (
-                  <div className="p-3 text-sm text-red-500 bg-red-50 dark:bg-red-950 rounded-md">
+                  <div className="p-3 text-sm text-red-500 bg-red-950 rounded-md">
                     {createError}
                   </div>
                 )}

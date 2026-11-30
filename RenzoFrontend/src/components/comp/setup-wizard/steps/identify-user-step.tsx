@@ -163,7 +163,7 @@ export function IdentifyUserStep({
           </div>
 
           {localError && (
-            <div className="p-3 mb-4 text-sm text-red-500 bg-red-50 dark:bg-red-950 rounded-md">
+            <div className="p-3 mb-4 text-sm text-red-500 bg-red-950 rounded-md">
               {localError}
             </div>
           )}
@@ -203,7 +203,7 @@ export function IdentifyUserStep({
       </div>
 
       {localError && (
-        <div className="p-3 text-sm text-red-500 bg-red-50 dark:bg-red-950 rounded-md">
+        <div className="p-3 text-sm text-red-500 bg-red-950 rounded-md">
           {localError}
         </div>
       )}

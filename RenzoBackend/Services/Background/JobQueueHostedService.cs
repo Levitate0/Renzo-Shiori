@@ -27,7 +27,7 @@ namespace RenzoBackend.Services.Background
         public int HeldSlots(JobQueues queue) =>
             _runningJobs.TryGetValue(queue, out var running) ? running.Count : 0;
         private readonly object _slotLock = new object();
-        private readonly ConcurrentBag<Task> _inFlightJobTasks = new();
+        private readonly ConcurrentDictionary<Task, byte> _inFlightJobTasks = new(); // removed on completion: a bag kept every job task ever run
         // Rotates which GroupKey gets first pick of a queue's limited slots each tick.
         // Without this, when there are more distinct groups (providers) than
         // availableSlots, the group order feeding FairShareOrderBy is stable
@@ -47,6 +47,11 @@ namespace RenzoBackend.Services.Background
         /// </summary>
         internal static readonly TimeSpan MaxJobDuration = TimeSpan.FromMinutes(20);
         private static readonly TimeSpan ReclaimGrace = TimeSpan.FromMinutes(5);
+
+        // Runs whose row and slot the reclaim took back: when such a run returns
+        // late it must not free the slot or close the row of its own re-run.
+        // shortcut: an orphan that never returns leaves one entry; fine at a few per day.
+        private readonly ConcurrentDictionary<(Guid, DateTime), byte> _reclaimedRuns = new();
 
         public JobQueueHostedService(IServiceScopeFactory scopeFactory, ILogger<JobQueueHostedService> logger,
             JobsSettings settings)
@@ -112,7 +117,7 @@ namespace RenzoBackend.Services.Background
             // Drain in-flight jobs with a bounded timeout to prevent shutdown hang
             try
             {
-                await Task.WhenAll(_inFlightJobTasks).WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                await Task.WhenAll(_inFlightJobTasks.Keys).WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
                 _logger.LogInformation("All in-flight jobs completed successfully.");
             }
             catch (TimeoutException)
@@ -171,6 +176,8 @@ namespace RenzoBackend.Services.Background
 
             foreach (EnqueueEntity job in stuck)
             {
+                if (job.StartedDate is { } started)
+                    _reclaimedRuns.TryAdd((job.Id, started), 0);
                 runningJobsInQueue.TryRemove(job.Id.ToString(), out _);
                 await jobManagement.QueuedJobs.Where(j => j.Id == job.Id)
                     .ExecuteUpdateAsync(u => u
@@ -271,7 +278,8 @@ namespace RenzoBackend.Services.Background
                 // included — dispatched anything until it finished: downloads
                 // arrived in bursts five minutes apart with 4,700 due.
                 var jobTask = Task.Run(() => ExecuteJobAsync(job, queueName, queueSettings, stoppingToken), CancellationToken.None);
-                _inFlightJobTasks.Add(jobTask);
+                _inFlightJobTasks.TryAdd(jobTask, 0);
+                _ = jobTask.ContinueWith(t => _inFlightJobTasks.TryRemove(t, out _), TaskScheduler.Default);
             }
         }
 
@@ -517,8 +525,10 @@ namespace RenzoBackend.Services.Background
             }
             finally
             {
-                // Remove job from running list
-                if (_runningJobs.TryGetValue(queueName, out var runningJobs))
+                // Remove job from running list, unless the reclaim already did and may
+                // have handed the slot to a re-run of this same job.
+                bool reclaimed = job.StartedDate is { } started && _reclaimedRuns.TryRemove((job.Id, started), out _);
+                if (!reclaimed && _runningJobs.TryGetValue(queueName, out var runningJobs))
                 {
                     runningJobs.TryRemove(jobId, out _);
                 }
@@ -552,7 +562,9 @@ namespace RenzoBackend.Services.Background
                         _logger.LogWarning("Failed job {Key} in queue {queueName}", job.Key, queueName);
                     }
                     */
-                    await management.QueuedJobs.Where(j => j.Id == job.Id)
+                    // Only while the row is still THIS run: a reclaimed run that returns
+                    // late must not close (or fail) the re-run that replaced it.
+                    await management.QueuedJobs.Where(j => j.Id == job.Id && j.StartedDate == job.StartedDate)
                         .ExecuteUpdateAsync(updates => updates.SetProperty(j => j.Status, updatedJob.Status)
                             .SetProperty(j => j.FinishedDate, updatedJob.FinishedDate), stoppingToken);
                             
@@ -611,7 +623,7 @@ namespace RenzoBackend.Services.Background
                     updatedJob.ScheduledDate = DateTime.UtcNow.Add(queueSettings.RetryTimeSpan);
                 }
                 
-                await management.QueuedJobs.Where(j => j.Id == job.Id)
+                await management.QueuedJobs.Where(j => j.Id == job.Id && j.StartedDate == job.StartedDate) // this run only; see HandleJobResultAsync
                     .ExecuteUpdateAsync(updates => updates.SetProperty(j => j.Status, updatedJob.Status)
                         .SetProperty(j => j.RetryCount, updatedJob.RetryCount)
                         .SetProperty(j => j.FinishedDate, updatedJob.FinishedDate)

@@ -433,7 +433,7 @@ export default function RootPage() {
             className={`h-8 shrink-0 gap-1.5 px-2.5 text-xs ${
               hideAdult
                 ? ""
-                : "border-amber-500/50 bg-amber-500/10 text-amber-600 hover:bg-amber-500/15 dark:text-amber-400"
+                : "border-amber-500/50 bg-amber-500/10 hover:bg-amber-500/15 text-amber-400"
             }`}
           >
             {hideAdult ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}

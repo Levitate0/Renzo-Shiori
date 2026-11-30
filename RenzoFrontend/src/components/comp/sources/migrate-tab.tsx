@@ -591,7 +591,7 @@ function PreviewView({
                   {c.latest != null ? ` · up to ${c.latest}` : ""}
                   {` · ${percent(c.coverage)}% of ${item.chapters}`}
                 </div>
-                {c.suspect && <div className="text-xs text-amber-500 dark:text-amber-400">{SUSPECT_NOTE}</div>}
+                {c.suspect && <div className="text-xs text-amber-400">{SUSPECT_NOTE}</div>}
                 {others.length > 0 && (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>

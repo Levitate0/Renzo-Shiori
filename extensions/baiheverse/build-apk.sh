@@ -22,6 +22,7 @@ if [ ! -s public-key.txt ]; then
 fi
 KEY=${BAIHEVERSE_PUBLIC_KEY:-$(cat public-key.txt)}
 OUT=build/apk
+VER=$(grep -oP 'versionName="\K[^"]+' AndroidManifest.xml)
 rm -rf "$OUT" && mkdir -p "$OUT/gen"
 SRC=src/main/kotlin/eu/kanade/tachiyomi/extension/en/baiheverse/Baiheverse.kt
 cp "$SRC" "$OUT/Baiheverse.kt.orig"
@@ -45,5 +46,5 @@ cp "$OUT/Baiheverse.kt.orig" "$SRC"
 KS=build/debug.keystore
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias ext \
   -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Renzo Shiori local extension" >/dev/null 2>&1
-"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --out build/tachiyomi-en.baiheverse-v1.4.2.apk "$OUT/aligned.apk"
-echo "built build/tachiyomi-en.baiheverse-v1.4.2.apk"
+"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --out "build/tachiyomi-en.baiheverse-v$VER.apk" "$OUT/aligned.apk"
+echo "built build/tachiyomi-en.baiheverse-v$VER.apk"

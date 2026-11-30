@@ -80,9 +80,7 @@ export default function LoginPage() {
         <CardHeader className="space-y-3">
           <CardTitle className="flex justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/renzo-login-banner-light.png?v=shiori" alt="Renzo Shiori" className="block dark:hidden w-64 max-w-full h-auto" />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/renzo-login-banner-dark.png?v=shiori" alt="Renzo Shiori" aria-hidden="true" className="hidden dark:block w-64 max-w-full h-auto" />
+            <img src="/renzo-login-banner-dark.png?v=shiori" alt="Renzo Shiori" className="block w-64 max-w-full h-auto" />
           </CardTitle>
           <CardDescription className="text-center">
             Enter your credentials to log in
@@ -96,7 +94,7 @@ export default function LoginPage() {
               </div>
             )}
             {error && (
-              <div className="p-3 text-sm text-red-500 bg-red-50 dark:bg-red-950 rounded-md">
+              <div className="p-3 text-sm text-red-500 bg-red-950 rounded-md">
                 {error}
               </div>
             )}

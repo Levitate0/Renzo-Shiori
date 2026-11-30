@@ -83,5 +83,4 @@ public class ChapterDownload : DownloadSummaryBase, IBridgeItemInfo
     public string? Type { get; set; }
 
     public List<Page> Pages { get; set; }= [];
-    public bool IsUpdate { get; set; } = false;
 }

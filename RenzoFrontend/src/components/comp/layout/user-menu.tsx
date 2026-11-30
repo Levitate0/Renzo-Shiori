@@ -51,9 +51,9 @@ const LEVEL_LABEL: Record<UserLevel, string> = {
 };
 
 const LEVEL_BADGE: Record<UserLevel, string> = {
-  [UserLevel.User]: "bg-blue-500/15 text-blue-600 dark:text-blue-300",
-  [UserLevel.Manager]: "bg-purple-500/15 text-purple-600 dark:text-purple-300",
-  [UserLevel.Admin]: "bg-amber-500/15 text-amber-600 dark:text-amber-300",
+  [UserLevel.User]: "bg-blue-500/15 text-blue-300",
+  [UserLevel.Manager]: "bg-purple-500/15 text-purple-300",
+  [UserLevel.Admin]: "bg-amber-500/15 text-amber-300",
   [UserLevel.Owner]: "bg-primary/15 text-primary",
 };
 

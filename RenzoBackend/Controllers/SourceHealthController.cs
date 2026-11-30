@@ -97,8 +97,10 @@ namespace RenzoBackend.Controllers
                 // (EZmanga, 2026-11-13: one series' false short-chapter failures and
                 // a quiet day for downloads made a working site read "Not working").
                 DateTime? alive = _health.LastAlive(g.Key);
-                bool quiet = (last == null || now - last.Value > DeadAfter)
-                             && (alive == null || now - alive.Value > DeadAfter);
+                // "Never seen" counts from startup, not forever: health lives in memory,
+                // so right after a restart three failures alone read as a dead site.
+                bool quiet = now - (last ?? _health.StartedAt) > DeadAfter
+                             && now - (alive ?? _health.StartedAt) > DeadAfter;
                 dto.Status =
                     dto.EnabledCount > 0 && dto.FailuresLastDay >= DeadAfterFailures && quiet ? "dead"
                     : dto.SteppedDownCount > 0 || dto.FailuresLastDay >= DeadAfterFailures

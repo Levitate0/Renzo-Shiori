@@ -1033,20 +1033,7 @@ namespace RenzoBackend.Services.Downloads
                 _logger.LogInformation("Provider {Provider}:{Lang}{scanlator} does not have new Chapters for Series '{Title}'.", serie.Provider, serie.Language, scanlator, serie.Title);
             else
             {
-                int updateCount = chaps.Count(a => a.IsUpdate);
-                int newCount = chaps.Count - updateCount;
-                if (updateCount > 0 && newCount > 0)
-                {
-                    _logger.LogInformation("Provider {Provider}:{Lang}{scanlator} has {newCount} new Chapters and {updateCount} updated Chapters for Series '{Title}'.", serie.Provider, serie.Language, scanlator, newCount, updateCount, serie.Title);
-                }
-                else if (updateCount > 0)
-                {
-                    _logger.LogInformation("Provider {Provider}:{Lang}{scanlator} has {updateCount} updated Chapters for Series '{Title}'.", serie.Provider, serie.Language, scanlator, updateCount, serie.Title);
-                }
-                else
-                {
-                    _logger.LogInformation("Provider {Provider}:{Lang}{scanlator} has {newCount} new Chapters for Series '{Title}'.", serie.Provider, serie.Language, scanlator, newCount, serie.Title);
-                }
+                _logger.LogInformation("Provider {Provider}:{Lang}{scanlator} has {newCount} new Chapters for Series '{Title}'.", serie.Provider, serie.Language, scanlator, chaps.Count, serie.Title);
 
                 foreach (ChapterDownload ch in chaps.OrderBy(a => a.Index))
                 {

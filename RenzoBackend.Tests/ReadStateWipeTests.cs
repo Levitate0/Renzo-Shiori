@@ -72,4 +72,19 @@ public class ReadStateWipeTests : IDisposable
         _states.SetCompleted("Levit", Guid.Empty, Guid.Empty, gone, 1, true);
         Assert.False(Directory.Exists(gone));
     }
+
+    [Fact]
+    public void A_truncated_file_is_kept_aside_and_no_longer_blocks_writes()
+    {
+        WriteRead(1, 2, 3);
+        string full = System.IO.File.ReadAllText(File);
+        System.IO.File.WriteAllText(File, full[..(full.Length / 2)]); // cut mid-file
+        var json = new RenzoJsonService(null!, NullLogger<RenzoJsonService>.Instance);
+
+        json.Modify(_folder, s => s ?? new ImportSeriesSnapshot { Version = 2 });
+
+        Assert.NotNull(json.Load(_folder));
+        string aside = Assert.Single(Directory.GetFiles(_folder, "renzo.json.corrupt-*"));
+        Assert.Equal(full[..(full.Length / 2)], System.IO.File.ReadAllText(aside));
+    }
 }

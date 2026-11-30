@@ -382,7 +382,7 @@ export function SeriesHero({
                 lands here first and they're nudged to take action. */}
             {canManageDownloads && pausedDownloads && (
               <div className="flex flex-wrap items-center gap-3 rounded-xl border border-yellow-500/40 bg-yellow-500/10 px-3 py-2.5">
-                <span className="flex items-center gap-2 text-sm font-medium text-yellow-700 dark:text-yellow-300">
+                <span className="flex items-center gap-2 text-sm font-medium text-yellow-300">
                   <Pause className="h-4 w-4 shrink-0 fill-current" />
                   Downloads are paused for this series.
                 </span>

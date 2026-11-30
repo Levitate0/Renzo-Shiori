@@ -32,7 +32,7 @@ export type PermissionKey =
   | "canManageRequests";
 
 export function usePermission(permission: PermissionKey): boolean {
-  const { canManage } = useAuth();
+  const { canManage, canAdmin } = useAuth();
 
   switch (permission) {
     // View-level: available to any user who can see the app.
@@ -49,11 +49,14 @@ export function usePermission(permission: PermissionKey): boolean {
     // Management-level: Manager and above.
     case "canAddSeries":
     case "canEditSeries":
-    case "canDeleteSeries":
     case "canManageDownloads":
     case "canManageJobs":
     case "canManageRequests":
       return canManage;
+
+    // The server's DELETE /api/series is Admin+ (SeriesController).
+    case "canDeleteSeries":
+      return canAdmin;
 
     default:
       return false;

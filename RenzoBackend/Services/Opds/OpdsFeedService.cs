@@ -824,6 +824,10 @@ public class OpdsFeedService
     {
         if (string.IsNullOrEmpty(value))
             return string.Empty;
+        // Control characters (scraped titles carry them) are illegal in XML 1.0 even
+        // escaped, and one makes strict readers reject the whole feed.
+        if (value.Any(c => !System.Xml.XmlConvert.IsXmlChar(c) && !char.IsSurrogate(c)))
+            value = new string(value.Where(c => System.Xml.XmlConvert.IsXmlChar(c) || char.IsSurrogate(c)).ToArray());
         return value
             .Replace("&", "&amp;")
             .Replace("<", "&lt;")

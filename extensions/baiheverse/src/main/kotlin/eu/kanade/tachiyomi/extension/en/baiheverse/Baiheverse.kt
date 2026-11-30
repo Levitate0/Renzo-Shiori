@@ -282,8 +282,14 @@ class Baiheverse : HttpSource() {
         }
     }
 
+    // The refresh token last spent and what it bought. Two reads can see the same
+    // expired session; the second one waits on the lock and must not spend the
+    // (single-use) refresh token again, or the server ends the whole session.
+    private var spent: Pair<String, String>? = null
+
     @Synchronized
     private fun renew(refreshToken: String, old: List<Cookie>): String? {
+        spent?.let { (used, token) -> if (used == refreshToken) return token }
         val body = buildJsonObject { put("refresh_token", refreshToken) }.toString()
             .toRequestBody("application/json".toMediaType())
         val headers = Headers.Builder().add("apikey", PUBLIC_KEY).add("Authorization", "Bearer $PUBLIC_KEY").build()
@@ -304,6 +310,7 @@ class Baiheverse : HttpSource() {
             (old.firstOrNull { it.name == n } ?: form).newBuilder().name(n).value(c).expiresAt(until).build()
         } + old.filter { it.name !in names }.map { it.newBuilder().value("").expiresAt(0).build() }
         client.cookieJar.saveFromResponse(site, cookies)
+        spent = refreshToken to token
         return token
     }
 

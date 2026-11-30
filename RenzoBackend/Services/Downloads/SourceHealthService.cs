@@ -322,6 +322,9 @@ public sealed class SourceHealthService
     }
 
     /// <summary>When the site last answered a chapter-list request; null when unknown.</summary>
+    /// <summary>When this process started watching: health is in memory, so nothing before it is known.</summary>
+    public DateTime StartedAt => _startedAt;
+
     public DateTime? LastAlive(string provider) =>
         _alive.TryGetValue(provider, out DateTime at) ? at : null;
 

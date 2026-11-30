@@ -92,6 +92,8 @@ public class OpdsImageService
         string userKey = OpdsExtractionCoordinator.GetUserKey(user.Username);
         string cacheKey = $"{seriesId}:{language}:{chapterFilename}";
         string cacheDir = GetCacheDirectory(seriesId, language, chapterFilename);
+        if (DropIfStale(cacheDir, archivePath))
+            _coordinator.CancelActiveExtraction(userKey);
 
         // ── Fast path: chapter already fully extracted in cache ──
         // Use state.Pages (naturally ordered) to avoid a wasteful Directory.GetFiles + sort
@@ -240,6 +242,7 @@ public class OpdsImageService
         string userKey = OpdsExtractionCoordinator.GetUserKey(user.Username);
         string cacheKey = $"{seriesId}:{language}:{chapterFilename}";
         string cacheDir = GetCacheDirectory(seriesId, language, chapterFilename);
+        DropIfStale(cacheDir, _settingsService.DirectSettings?.ResolveChapterPath(seriesStoragePath, chapterFilename));
 
         // Already cached – nothing to do
         if (Directory.Exists(cacheDir) && Directory.GetFiles(cacheDir).Length > 0)
@@ -330,6 +333,7 @@ public class OpdsImageService
             }
             string cacheKey = $"{seriesId}:{lang}:{chapterFilename}";
             string cacheDir = GetCacheDirectory(seriesId, lang, chapterFilename);
+            DropIfStale(cacheDir, _settingsService.DirectSettings?.ResolveChapterPath(seriesStoragePath, chapterFilename));
 
             // Already cached – nothing to do
             if (Directory.Exists(cacheDir) && Directory.GetFiles(cacheDir).Length > 0)
@@ -417,6 +421,7 @@ public class OpdsImageService
 
             string cacheKey = $"{seriesId}:{lang}:{chapterFilename}";
             string cacheDir = GetCacheDirectory(seriesId, lang, chapterFilename);
+            DropIfStale(cacheDir, _settingsService.DirectSettings?.ResolveChapterPath(seriesStoragePath, chapterFilename));
 
             // Already cached – nothing to do
             if (Directory.Exists(cacheDir) && Directory.GetFiles(cacheDir).Length > 0)
@@ -856,6 +861,28 @@ public class OpdsImageService
     // ──────────────────────────────────────────────────────────────────────────
     // Utility methods
     // ──────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Deletes extracted pages older than their archive: a re-download keeps the
+    /// file name, so the old pages were served until the cache aged out.
+    /// </summary>
+    internal bool DropIfStale(string cacheDir, string? archivePath)
+    {
+        try
+        {
+            if (archivePath == null || !Directory.Exists(cacheDir) || !File.Exists(archivePath))
+                return false;
+            if (File.GetLastWriteTimeUtc(archivePath) <= Directory.GetLastWriteTimeUtc(cacheDir))
+                return false;
+            Directory.Delete(cacheDir, true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not drop stale OPDS cache {Dir}", cacheDir);
+            return false;
+        }
+    }
 
     private string GetCacheDirectory(Guid seriesId, string language, string chapterFilename)
     {

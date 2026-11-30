@@ -185,7 +185,16 @@ public class UserCommandService
         }
 
         if (email != null)
-            target.Email = string.IsNullOrWhiteSpace(email) ? null : email.Trim();
+        {
+            string? newEmail = string.IsNullOrWhiteSpace(email) ? null : email.Trim();
+            if (!string.Equals(newEmail, target.Email, StringComparison.OrdinalIgnoreCase))
+            {
+                // A reset link already mailed to the old address stops working.
+                target.PasswordResetTokenHash = null;
+                target.PasswordResetExpiresAt = null;
+            }
+            target.Email = newEmail;
+        }
 
         if (preferences != null)
             target.Preferences = MergePreferences(target.Preferences, preferences);

@@ -646,7 +646,7 @@ function DownloadSettingsSection({
             is the default. Raise it to drain a large backlog on a single source
             faster.
           </p>
-          <p className="mt-1 text-sm font-medium text-amber-600 dark:text-amber-500">
+          <p className="mt-1 text-sm font-medium text-amber-500">
             ⚠ Ban risk: higher values hammer a single host harder. Values near 12
             make rate-limiting or an IP ban materially more likely on strict
             sources — raise this gradually and back off if a source starts
@@ -1256,10 +1256,10 @@ function ProfileSection({
             </div>
           </div>
           {localError && (
-            <div className="p-3 text-sm text-red-500 bg-red-50 dark:bg-red-950 rounded-md">{localError}</div>
+            <div className="p-3 text-sm text-red-500 bg-red-950 rounded-md">{localError}</div>
           )}
           {updateMutation.isSuccess && (
-            <div className="p-3 text-sm text-green-600 bg-green-50 dark:bg-green-950 rounded-md">Avatar updated!</div>
+            <div className="p-3 text-sm text-green-600 bg-green-950 rounded-md">Avatar updated!</div>
           )}
           <div className="space-y-2">
             <Label>Upload Image</Label>
@@ -1363,7 +1363,7 @@ function SecuritySection({
           placeholder="https://renzo.example.com"
         />
         {externalDomainError && (
-          <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1">
+          <p className="text-xs text-amber-400 flex items-center gap-1">
             <span>⚠</span>
             <span>{externalDomainError}</span>
           </p>
@@ -1393,7 +1393,7 @@ function SecuritySection({
           rows={3}
         />
         {allowedOriginsError && (
-          <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1">
+          <p className="text-xs text-amber-400 flex items-center gap-1">
             <span>⚠</span>
             <span>{allowedOriginsError}</span>
           </p>

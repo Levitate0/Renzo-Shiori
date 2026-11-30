@@ -677,18 +677,29 @@ namespace RenzoBackend.Services.Series
         /// a live search across the actual sources, so titles that never appeared
         /// in a latest listing (old completed series, brand-new sources) are found.
         /// </summary>
+        /// <summary>
+        /// Stored browse rows whose title contains the keyword, freshest first. Matches
+        /// on the title index alone, then fetches only the hits: a plain LIKE '%k%'
+        /// walked every full row (descriptions, chapter lists) of a ~680k-row table,
+        /// 2-9 s per search against 0.1-0.35 s this way.
+        /// </summary>
+        internal static IQueryable<LatestSerieEntity> KeywordCatalogQuery(AppDbContext db, string keyword, string? mihonProviderId)
+        {
+            string pattern = $"%{keyword}%";
+            IQueryable<LatestSerieEntity> q = db.LatestSeries.FromSqlInterpolated(
+                $"SELECT * FROM LatestSeries WHERE rowid IN (SELECT rowid FROM LatestSeries INDEXED BY IX_LatestSerie_Title WHERE Title LIKE {pattern})");
+            if (!string.IsNullOrEmpty(mihonProviderId))
+                q = q.Where(a => a.MihonProviderId == mihonProviderId);
+            return q.OrderByDescending(a => a.FetchDate);
+        }
+
         private async Task<List<LatestSeriesDto>> GetKeywordCatalogPageAsync(int start, int count,
             string? mihonProviderId, string keyword, IReadOnlyList<string>? genres, IReadOnlyList<string>? excludeGenres,
             Guid requesterId, bool allowAll, CancellationToken token)
         {
             keyword = keyword.Trim();
 
-            IQueryable<LatestSerieEntity> cachedQuery = _db.LatestSeries;
-            if (!string.IsNullOrEmpty(mihonProviderId))
-                cachedQuery = cachedQuery.Where(a => a.MihonProviderId == mihonProviderId);
-            cachedQuery = cachedQuery
-                .Where(a => EF.Functions.Like(a.Title, $"%{keyword}%"))
-                .OrderByDescending(a => a.FetchDate);
+            IQueryable<LatestSerieEntity> cachedQuery = KeywordCatalogQuery(_db, keyword, mihonProviderId);
 
             List<LatestSeriesDto> merged = (await cachedQuery.Take(500).ToListAsync(token).ConfigureAwait(false))
                 .Select(a => a.ToSeriesInfo()).ToList();

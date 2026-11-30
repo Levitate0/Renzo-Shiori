@@ -45,10 +45,10 @@ const levelLabels: Record<UserLevel, string> = {
 };
 
 const levelColors: Record<UserLevel, string> = {
-  [UserLevel.User]: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
-  [UserLevel.Manager]: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200',
-  [UserLevel.Admin]: 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200',
-  [UserLevel.Owner]: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
+  [UserLevel.User]: 'bg-blue-900 text-blue-200',
+  [UserLevel.Manager]: 'bg-purple-900 text-purple-200',
+  [UserLevel.Admin]: 'bg-amber-900 text-amber-200',
+  [UserLevel.Owner]: 'bg-red-900 text-red-200',
 };
 
 export function UserManager() {
@@ -123,7 +123,7 @@ export function UserManager() {
           <CardContent>
             <form onSubmit={handleCreateFirstUser} className="space-y-4 max-w-md">
               {firstUserError && (
-                <div className="p-3 text-sm text-red-500 bg-red-50 dark:bg-red-950 rounded-md">
+                <div className="p-3 text-sm text-red-500 bg-red-950 rounded-md">
                   {firstUserError}
                 </div>
               )}

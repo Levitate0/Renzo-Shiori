@@ -64,7 +64,6 @@ public static class DownloadsExtensions
         Func<SeriesProviderEntity, bool>? steppedDown = null, bool ignoreGiveUp = false)
     {
         List<ParsedChapter> wanted = [];
-        List<ParsedChapter> skip_the_filter = [];
         var allSeries = series.Sources.ToList();
 
         if (chapterData != null && chapterData.Count > 0)
@@ -142,33 +141,6 @@ public static class DownloadsExtensions
             if (series.HideDecimalChapters)
                 wanted = wanted.Where(c => c.ParsedNumber == decimal.Truncate(c.ParsedNumber)).ToList();
 
-            foreach (ParsedChapter c in wanted)
-            {
-                if (c.DateUpload > DateTimeOffset.UtcNow.AddYears(1000))
-                {
-                    try
-                    {
-                        DateTime dt = c.DateUpload.DateTime;
-                        Models.Chapter? ns = serie.Chapters.FirstOrDefault(a => a.Number == c.ParsedNumber);
-                        if (ns != null && !string.IsNullOrEmpty(ns.Filename) && ns.ProviderUploadDate.HasValue)
-                        {
-                            if (ns.DownloadDate == null || ns.DownloadDate.Value != ns.ProviderUploadDate.Value)
-                            {
-                                int seconds = dt.Subtract(ns.ProviderUploadDate.Value).Seconds;
-                                if (seconds >= 60)
-                                {
-                                    skip_the_filter.Add(c);
-                                }
-                            }
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        Console.WriteLine(e);
-                        throw;
-                    }
-                }
-            }
             // A storage source wants its own copy of everything; any other
             // source only what nobody has yet. A storage source that has just
             // failed is not trusted with that (see DownloadSourceSelector), and a
@@ -218,22 +190,6 @@ public static class DownloadsExtensions
                     || RenzoBackend.Extensions.ModelExtensions.IsLockedChapterName(c.Name))).ToList();
         }
 
-        foreach (ParsedChapter c in skip_the_filter.ToList())
-        {
-            if (wanted.Contains(c))
-                skip_the_filter.Remove(c);
-        }
-
-        List<ChapterDownload> chaps = series.ToDownloads(serie, wanted, series.StoragePath);
-        if (skip_the_filter.Count > 0)
-        {
-            List<ChapterDownload> updates = series.ToDownloads(serie, skip_the_filter, series.StoragePath);
-            updates.ForEach(a =>
-            {
-                a.IsUpdate = true;
-                chaps.Add(a);
-            });
-        }
-        return chaps;
+        return series.ToDownloads(serie, wanted, series.StoragePath);
     }
 }

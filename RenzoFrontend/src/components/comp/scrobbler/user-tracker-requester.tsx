@@ -277,14 +277,14 @@ export function UserTrackerRequester({ open, onOpenChange }: UserTrackerRequeste
 
                         {/* Unmatched warning */}
                         {unmatchedCount > 0 && (
-                          <span className="text-amber-500 dark:text-amber-400 font-medium">
+                          <span className="text-amber-400 font-medium">
                             ⚠ {unmatchedCount} series need matching
                           </span>
                         )}
 
                         {/* Sync in progress from autoMatchAll */}
                         {autoMatchAll.isPending && (
-                          <span className="text-amber-500 dark:text-amber-400">
+                          <span className="text-amber-400">
                             <RefreshCw className="h-3 w-3 inline mr-1 animate-spin" />
                             Auto-matching in progress...
                           </span>

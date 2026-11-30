@@ -384,6 +384,22 @@ namespace RenzoBackend.Services.Background
                     _logger.LogWarning(ex, "Refresh session sweep failed");
                 }
 
+                // In the background: it can take minutes on a big table and nothing waits on it.
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        using IServiceScope pruneScope = _scopeFactory.CreateScope();
+                        await pruneScope.ServiceProvider.GetRequiredService<Images.ThumbCacheService>()
+                            .PruneNeverFetchedAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _logger.LogWarning(ex, "Image key prune failed");
+                    }
+                    catch (OperationCanceledException) { }
+                }, CancellationToken.None);
+
                 // Fix: Ensure IsLocal = true for all providers without MihonProviderId that aren't Unknown
                 List<SeriesProviderEntity> localProviderFixes = await db.SeriesProviders
                     .Where(a => string.IsNullOrEmpty(a.MihonProviderId) && !a.IsUnknown && !a.IsLocal)

@@ -89,6 +89,20 @@ function SeriesPageContent() {
   // Pause downloads state management
   const [pausedDownloads, setPausedDownloads] = useState<boolean>(false);  // Provider fromChapter state management
   const [providerFromChapters, setProviderFromChapters] = useState<Record<string, string>>({});
+  // Bumped to re-seed the local copies from the server's series (see saveFailed).
+  const [reseedNonce, setReseedNonce] = useState(0);
+
+  // A failed save must not leave its change on screen. The cached series is
+  // only replaced on success, so re-seed from it now, and refetch in case the
+  // server applied the save anyway (a timeout, say).
+  const saveFailed = (error: unknown) => {
+    console.error('Failed to save series:', error);
+    seededSeriesRef.current = null;
+    setProviderDeletedStates({});
+    setReseedNonce((n) => n + 1);
+    void refetch();
+    toast({ variant: "destructive", title: "Couldn't save the series", description: error instanceof Error ? error.message : undefined });
+  };
 
   // Delete dialog state management
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
@@ -245,7 +259,7 @@ function SeriesPageContent() {
         });
       }
     } catch (error) {
-      console.error('Failed to update series:', error);
+      saveFailed(error);
     }
   };
 
@@ -359,7 +373,7 @@ function SeriesPageContent() {
       }
 
     } catch (error) {
-      console.error('Failed to update series with switches:', error);
+      saveFailed(error);
     }
   };
 
@@ -562,7 +576,7 @@ function SeriesPageContent() {
       }
 
     } catch (error) {
-      console.error('Failed to update series with disabled state:', error);
+      saveFailed(error);
     }
   };
 
@@ -661,7 +675,7 @@ function SeriesPageContent() {
       }
 
     } catch (error) {
-      console.error('Failed to update series with deleted state:', error);
+      saveFailed(error);
     }
   };
 
@@ -752,7 +766,7 @@ function SeriesPageContent() {
     }
     // providerSwitches is deliberately NOT a dependency: this effect writes it,
     // and reading it back here is what made the write re-trigger the effect.
-  }, [series, isDeleting, updateSeriesMutation.isPending]);
+  }, [series, isDeleting, updateSeriesMutation.isPending, reseedNonce]);
   // Compute derived values (only when series is available)
   const activeProviderForTitle = series?.providers.find(p =>
     !providerDeletedStates[p.id] && providerSwitches[p.id]?.useTitle
@@ -1031,6 +1045,7 @@ function SeriesPageContent() {
       router.push('/library');
     } catch (error) {
       console.error('Failed to delete series:', error);
+      toast({ variant: "destructive", title: "Couldn't delete the series", description: error instanceof Error ? error.message : undefined });
       // Reset deleting state on error so user can try again
       setIsDeleting(false);
     } finally {
@@ -1261,7 +1276,7 @@ function SeriesPageContent() {
       }
 
     } catch (error) {
-      console.error('Failed to update series with fromChapter:', error);
+      saveFailed(error);
     }
   };
 
@@ -1324,7 +1339,7 @@ function SeriesPageContent() {
         console.error(`Failed to update series with complete state: no result received`);
       }
     } catch (error) {
-      console.error(`Error updating series with complete state:`, error);
+      saveFailed(error);
     }
   };
   

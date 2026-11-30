@@ -957,6 +957,8 @@ export interface UpdateUserRequest {
   isActive?: boolean;
   /** New email address. Empty string clears it; undefined leaves it unchanged. */
   email?: string;
+  /** Needed with a changed email on an account that has a password (PUT /api/auth/me). */
+  currentPassword?: string;
   /** Per-user UI preferences (theme/accent) as a JSON string. */
   preferences?: string;
 }

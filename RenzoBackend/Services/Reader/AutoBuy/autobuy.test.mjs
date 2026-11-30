@@ -80,3 +80,11 @@ test('the price is the number next to the coins (finding 30)', () => {
   assert.equal(coinPrice('Coins: 45 Unlock'), 45);
   assert.equal(coinPrice('Unlock Chapter 12'), null);
 });
+
+test('a cookie banner is not the purchase confirmation (finding 123)', () => {
+  const { aboutBuy } = window.__rzAutoBuyRules;
+  assert.ok(aboutBuy('Unlock Chapter 12 for 30 coins? OK Cancel'));
+  assert.ok(aboutBuy('Spend 30 points? Yes'));
+  for (const t of ['We use cookies to improve your experience. OK', 'Privacy settings: Accept', 'Are you sure? OK'])
+    assert.ok(!aboutBuy(t), t);
+});

@@ -53,4 +53,51 @@ public class OpdsLibraryQueryTests : IDisposable
         Assert.Equal(["Romance"], src.Genre);
         Assert.Empty(src.Chapters);
     }
+
+    [Fact]
+    public async Task Browse_keyword_query_matches_by_title_index_and_filters_by_source()
+    {
+        using (var db = new AppDbContext(_options))
+        {
+            int n = 0;
+            foreach (var (title, src) in new[] { ("Solo Leveling", "a"), ("The Solo Mage", "b"), ("Other", "a"), ("SOLO caps", "a") })
+                db.LatestSeries.Add(new LatestSerieEntity { MihonId = $"m{n}", MihonProviderId = src, Title = title, FetchDate = DateTime.UtcNow.AddMinutes(n++) });
+            await db.SaveChangesAsync();
+        }
+        using var read = new AppDbContext(_options);
+        var all = await RenzoBackend.Services.Series.SeriesQueryService.KeywordCatalogQuery(read, "solo", null).Select(a => a.Title).ToListAsync();
+        Assert.Equal(["SOLO caps", "The Solo Mage", "Solo Leveling"], all); // freshest first, LIKE is case-insensitive
+        var onA = await RenzoBackend.Services.Series.SeriesQueryService.KeywordCatalogQuery(read, "solo", "a").CountAsync();
+        Assert.Equal(2, onA);
+    }
+
+    [Fact]
+    public async Task Prune_drops_only_old_never_fetched_image_keys()
+    {
+        using (var db = new AppDbContext(_options))
+        {
+            DateTime old = DateTime.UtcNow.AddDays(-40), recent = DateTime.UtcNow.AddDays(-1);
+            db.ETagCache.AddRange(
+                new EtagCacheEntity { Key = "oldUnfetched", Url = "u1", NextUpdateUTC = old },
+                new EtagCacheEntity { Key = "oldFetched", Url = "u2", Extension = ".jpg", NextUpdateUTC = old },
+                new EtagCacheEntity { Key = "newUnfetched", Url = "u3", NextUpdateUTC = recent });
+            await db.SaveChangesAsync();
+        }
+        using (var db = new AppDbContext(_options))
+        {
+            var svc = new RenzoBackend.Services.Images.ThumbCacheService(
+                Microsoft.Extensions.Options.Options.Create(new CacheOptions()),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<RenzoBackend.Services.Images.ThumbCacheService>.Instance,
+                db, null!, null!, null!, []);
+            Assert.Equal(1, await svc.PruneNeverFetchedAsync());
+        }
+        using var read = new AppDbContext(_options);
+        Assert.Equal(["newUnfetched", "oldFetched"], await read.ETagCache.Select(e => e.Key).OrderBy(k => k).ToListAsync());
+    }
+
+    [Fact]
+    public void Feed_text_drops_xml_illegal_control_characters()
+    {
+        Assert.Equal("A&amp;B\tC 😀", OpdsFeedService.EscapeXml("A&\u0001B\tC\u000B 😀"));
+    }
 }

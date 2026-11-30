@@ -137,11 +137,15 @@ export default function AccountPage() {
   const [email, setEmail] = useState(user?.email ?? "");
   const [savingEmail, setSavingEmail] = useState(false);
   const emailDirty = email.trim() !== (user?.email ?? "");
+  // Reset links go to this address, so changing it needs the password (finding 71).
+  const [emailPassword, setEmailPassword] = useState("");
+  const emailNeedsPassword = emailDirty && !!user?.hasPassword;
 
   const handleSaveEmail = async () => {
     setSavingEmail(true);
     try {
-      await userService.updateMe({ email: email.trim() });
+      await userService.updateMe({ email: email.trim(), ...(emailNeedsPassword ? { currentPassword: emailPassword } : {}) });
+      setEmailPassword("");
       await refreshAuth();
       toast.success("Email updated");
     } catch (e) {
@@ -217,7 +221,7 @@ export default function AccountPage() {
           </CardHeader>
           <CardContent className="space-y-3">
             {avatarError && (
-              <div className="p-3 text-sm text-red-500 bg-red-50 dark:bg-red-950 rounded-md">
+              <div className="p-3 text-sm text-red-500 bg-red-950 rounded-md">
                 {avatarError}
               </div>
             )}
@@ -365,7 +369,18 @@ export default function AccountPage() {
                   onChange={(e) => setEmail(e.target.value)}
                   className="min-w-0 flex-1 sm:w-72 sm:flex-none"
                 />
-                <Button type="button" onClick={handleSaveEmail} disabled={!emailDirty || savingEmail}>
+                {emailNeedsPassword && (
+                  <Input
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder="Current password"
+                    aria-label="Current password"
+                    value={emailPassword}
+                    onChange={(e) => setEmailPassword(e.target.value)}
+                    className="min-w-0 flex-1 sm:w-48 sm:flex-none"
+                  />
+                )}
+                <Button type="button" onClick={handleSaveEmail} disabled={!emailDirty || savingEmail || (emailNeedsPassword && !emailPassword)}>
                   {savingEmail ? "Saving…" : "Save"}
                 </Button>
               </div>
@@ -380,7 +395,7 @@ export default function AccountPage() {
                 Password
               </div>
               {passwordError && (
-                <div className="p-3 text-sm text-red-500 bg-red-50 dark:bg-red-950 rounded-md">
+                <div className="p-3 text-sm text-red-500 bg-red-950 rounded-md">
                   {passwordError}
                 </div>
               )}
