@@ -422,7 +422,13 @@ namespace RenzoBackend.Services.Import
                             {
                                 det.ArchiveCompare = bt;
                                 det.MatchExisting = r.Value.Key.Id;
-                                if (r.Value.Key.StoragePath != det.Path)
+                                // Repoint only a series whose own folder is gone (moved or
+                                // renamed). A similar-titled second folder, such as a stray
+                                // backup copy, must not take over a series that is still
+                                // on disk where it was (review finding 100).
+                                if (r.Value.Key.StoragePath != det.Path
+                                    && (string.IsNullOrEmpty(r.Value.Key.StoragePath)
+                                        || !Directory.Exists(Path.Combine(directoryPath, r.Value.Key.StoragePath))))
                                     r.Value.Key.StoragePath = det.Path;
                             }
                         }

@@ -28,8 +28,6 @@ import {
   useSettings,
   useAvailableLanguages,
   useUpdateSettings,
-  useContentPreferences,
-  useUpdateContentPreferences,
 } from "@/lib/api/hooks/useSettings";
 import { settingsService } from "@/lib/api/services/settingsService";
 import { type Settings, type ContentPreferences, NsfwVisibility } from "@/lib/api/types";
@@ -222,7 +220,7 @@ interface SettingsSection {
 // changing their language order or 18+ visibility must not change anyone
 // else's. The server-wide values remain, as the defaults new accounts start
 // from and the answer background jobs get when there is no user.
-function ContentPreferencesSection({
+export function ContentPreferencesSection({
   localSettings,
   setLocalSettings,
 }: {
@@ -1610,7 +1608,7 @@ const AVAILABLE_SECTIONS: SettingsSection[] = [
   {
     id: "content-preferences",
     title: "Content Preferences",
-    description: "Configure your languages and content filters.",
+    description: "Languages and content filters for new accounts. Each person changes their own under Account.",
     icon: Sparkles,
     component: ContentPreferencesSection,
   },
@@ -1713,18 +1711,6 @@ export function SettingsManager({
   // Always call the hook, but conditionally use the data
   const { data: settings, isLoading: settingsLoading } = useSettings();
   const updateSettingsMutation = useUpdateSettings();
-  // Per-user Content Preferences travel separately from the server-wide blob.
-  const { data: serverContentPrefs } = useContentPreferences();
-  const updateContentPrefsMutation = useUpdateContentPreferences();
-  const [contentPrefs, setContentPrefs] = React.useState<ContentPreferences | null>(null);
-  React.useEffect(() => {
-    if (serverContentPrefs) setContentPrefs(serverContentPrefs);
-  }, [serverContentPrefs]);
-  const handleContentPrefsUpdate = React.useCallback(
-    (updater: (prev: ContentPreferences) => ContentPreferences) =>
-      setContentPrefs((prev) => (prev ? updater(prev) : prev)),
-    [],
-  );
 
   // Memoize settings update handler
   const handleSettingsUpdate = React.useCallback(
@@ -1809,12 +1795,6 @@ export function SettingsManager({
       if (onSave) {
         onSave(localSettings);
       } else {
-        // Both halves of this page, in one Save. The per-user call goes first
-        // so a failure in the server-wide save can't leave the user believing
-        // their own preferences were stored.
-        if (contentPrefs) {
-          await updateContentPrefsMutation.mutateAsync(contentPrefs);
-        }
         const result = await updateSettingsMutation.mutateAsync(localSettings);
 
         // If the backend returned a set-password URL, redirect the user
@@ -1841,7 +1821,7 @@ export function SettingsManager({
   // Filter sections based on props
   const sectionsToShow = sections
     ? AVAILABLE_SECTIONS.filter((section) => sections.includes(section.id))
-    : AVAILABLE_SECTIONS;
+    : AVAILABLE_SECTIONS.filter((section) => section.id !== "content-preferences");
 
   const activeSection =
     sectionsToShow.find((s) => s.id === activeSectionId) ?? sectionsToShow[0] ?? null;
@@ -1900,12 +1880,14 @@ export function SettingsManager({
               <CardDescription>{activeSection.description}</CardDescription>
             </CardHeader>
             {activeSection.id === "content-preferences" ? (
-              contentPrefs ? (
-                <ContentPreferencesSection
-                  localSettings={contentPrefs}
-                  setLocalSettings={handleContentPrefsUpdate}
-                />
-              ) : null
+              // Only the first-run wizard shows this here: there is no signed-in
+              // user yet, so it edits the server-wide defaults new accounts start
+              // from (review finding 114). Each user's own copy is on the Account
+              // page (finding 116).
+              <ContentPreferencesSection
+                localSettings={localSettings}
+                setLocalSettings={(u) => handleSettingsUpdate((prev) => ({ ...prev, ...u(prev) }))}
+              />
             ) : (
               <ServerSettingsComponent
                 localSettings={localSettings}

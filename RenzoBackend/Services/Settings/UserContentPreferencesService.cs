@@ -91,20 +91,35 @@ public sealed class UserContentPreferencesService
         return await ForUserAsync(ownerId == Guid.Empty ? null : ownerId, token).ConfigureAwait(false);
     }
 
-    /// <summary>Persists a user's preferences. A null field clears it back to "inherit".</summary>
-    public async Task SaveAsync(Guid userId, string[]? languages, NsfwVisibility? nsfw, bool? downloadAll,
+    /// <summary>
+    /// Stores only the fields that differ from what is in force for the user
+    /// now. Clients send all three on every save, which pinned the untouched
+    /// ones to today's server defaults (review finding 116). A null field is
+    /// left as it is.
+    /// </summary>
+    public async Task SaveChangedAsync(Guid userId, string[]? languages, NsfwVisibility? nsfw, bool? downloadAll,
         CancellationToken token = default)
     {
+        ContentPreferences now = await ForUserAsync(userId, token).ConfigureAwait(false);
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, token).ConfigureAwait(false);
         if (user == null)
             return;
-
-        user.PreferredLanguages = languages == null
-            ? null
-            : string.Join(',', languages.Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l.Trim()));
-        user.NsfwVisibility = nsfw is { } v ? (int)v : null;
-        user.DownloadAllChapters = downloadAll;
+        ApplyChanged(user, now, languages, nsfw, downloadAll);
         await _db.SaveChangesAsync(token).ConfigureAwait(false);
+    }
+
+    internal static void ApplyChanged(Models.Database.UserEntity user, ContentPreferences now, string[]? languages, NsfwVisibility? nsfw, bool? downloadAll)
+    {
+        if (languages != null)
+        {
+            string[] clean = languages.Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l.Trim()).ToArray();
+            if (!clean.SequenceEqual(now.PreferredLanguages))
+                user.PreferredLanguages = string.Join(',', clean);
+        }
+        if (nsfw is { } v && v != now.NsfwVisibility)
+            user.NsfwVisibility = (int)v;
+        if (downloadAll is { } d && d != now.DownloadAllChapters)
+            user.DownloadAllChapters = d;
     }
 
     /// <summary>Null (not an empty array) for "unset", so "inherit" and "none" stay distinguishable.</summary>

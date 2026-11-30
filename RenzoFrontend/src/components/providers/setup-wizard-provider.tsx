@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { useQueryClient } from '@tanstack/react-query';
 import { useSettings, useUpdateSettings } from '@/lib/api/hooks/useSettings';
 import type { Settings } from '@/lib/api/types';
+import { settingsService } from '@/lib/api/services/settingsService';
 
 interface WizardState {
   isActive: boolean;
@@ -50,6 +51,12 @@ export function SetupWizardProvider({ children }: { children: React.ReactNode })
   });
   
   const [isClient, setIsClient] = useState(false);
+
+  // Each save starts from the server's current settings, not the cached copy:
+  // the import adds languages while the wizard is open, and saving the old
+  // copy (or the step-1 snapshot) wrote them away again (review finding 114).
+  const freshSettings = () =>
+    queryClient.fetchQuery({ queryKey: ['settings'], queryFn: () => settingsService.getSettings(), staleTime: 0 });
 
   // Initialize client-side state after hydration
   useEffect(() => {
@@ -113,9 +120,10 @@ export function SetupWizardProvider({ children }: { children: React.ReactNode })
       }));
       
       // Update backend settings (but don't block wizard progression on this)
-      if (settings) {
+      const current = await freshSettings().catch(() => settings);
+      if (current) {
         let updatedSettings: Settings = {
-          ...settings,
+          ...current,
           wizardSetupStepCompleted: nextStepIndex,
         };
 
@@ -151,9 +159,10 @@ export function SetupWizardProvider({ children }: { children: React.ReactNode })
       }));
       
       // Update backend settings (but don't block wizard navigation)
-      if (settings) {
+      void freshSettings().catch(() => settings).then((current) => {
+        if (!current) return;
         const updatedSettings: Settings = {
-          ...settings,
+          ...current,
           wizardSetupStepCompleted: prevStepIndex,
         };
           saveSettings(updatedSettings, {
@@ -163,22 +172,14 @@ export function SetupWizardProvider({ children }: { children: React.ReactNode })
             // Don't revert wizard state - let user continue
           },
         });
-      }
+      });
     }
   };  const completeWizard = async () => {
-    if (settings) {
-      let updatedSettings: Settings = {
-        ...settings,
-      };
-
-      // Merge any preferences data from step 0 if available
-      const preferencesData = wizardState.stepData[0] as Settings | undefined;
-      if (preferencesData) {
-        updatedSettings = {
-          ...updatedSettings,
-          ...preferencesData,
-        };
-      }
+    // Step 1's preferences were saved when leaving that step; merging the
+    // snapshot again here undid everything changed since.
+    const current = await freshSettings().catch(() => settings);
+    if (current) {
+      const updatedSettings: Settings = { ...current };
 
       // Ensure completion flags are set last and cannot be overridden
       updatedSettings.isWizardSetupComplete = true;

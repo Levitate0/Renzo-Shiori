@@ -54,8 +54,11 @@ public class HashCacheService
     public ChapterHashCache? GetChapterHash(string seriesStoragePath, string archiveFilename)
     {
         var seriesCache = GetOrLoadSeriesHashCache(seriesStoragePath);
-        return seriesCache?.Chapters.FirstOrDefault(c =>
-            string.Equals(c.ArchiveFilename, archiveFilename, StringComparison.OrdinalIgnoreCase));
+        if (seriesCache == null)
+            return null;
+        lock (seriesCache)
+            return seriesCache.Chapters.FirstOrDefault(c =>
+                string.Equals(c.ArchiveFilename, archiveFilename, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -72,9 +75,14 @@ public class HashCacheService
     /// <summary>
     /// Saves (adds or updates) a chapter hash cache entry in both memory and disk.
     /// </summary>
+    // Every read and write of a series' cache holds a lock on it: page
+    // requests run in parallel, and a Dictionary or List written by two
+    // threads, or serialised while written, breaks (review finding 103).
     public void SaveChapterHash(string seriesStoragePath, ChapterHashCache cache)
     {
         var seriesCache = GetOrCreateSeriesHashCache(seriesStoragePath);
+        lock (seriesCache)
+        {
 
         var existing = seriesCache.Chapters.FirstOrDefault(c =>
             string.Equals(c.ArchiveFilename, cache.ArchiveFilename, StringComparison.OrdinalIgnoreCase));
@@ -89,6 +97,7 @@ public class HashCacheService
         }
 
         SaveSeriesHashCache(seriesStoragePath, seriesCache);
+        }
     }
 
     /// <summary>
@@ -97,9 +106,12 @@ public class HashCacheService
     public void DeleteChapterHash(string seriesStoragePath, string archiveFilename)
     {
         var seriesCache = GetOrCreateSeriesHashCache(seriesStoragePath);
-        seriesCache.Chapters.RemoveAll(c =>
-            string.Equals(c.ArchiveFilename, archiveFilename, StringComparison.OrdinalIgnoreCase));
-        SaveSeriesHashCache(seriesStoragePath, seriesCache);
+        lock (seriesCache)
+        {
+            seriesCache.Chapters.RemoveAll(c =>
+                string.Equals(c.ArchiveFilename, archiveFilename, StringComparison.OrdinalIgnoreCase));
+            SaveSeriesHashCache(seriesStoragePath, seriesCache);
+        }
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -111,6 +123,12 @@ public class HashCacheService
     /// Returns true and sets <paramref name="md5Hash"/> if found; returns false if not.
     /// </summary>
     public bool TryGetPageHash(string seriesStoragePath, string archiveFilename, int pageIndex, string mimeType, out string? md5Hash)
+    {
+        lock (GetOrCreateSeriesHashCache(seriesStoragePath))
+            return TryGetPageHashLocked(seriesStoragePath, archiveFilename, pageIndex, mimeType, out md5Hash);
+    }
+
+    private bool TryGetPageHashLocked(string seriesStoragePath, string archiveFilename, int pageIndex, string mimeType, out string? md5Hash)
     {
         md5Hash = null;
         var chapter = GetChapterHash(seriesStoragePath, archiveFilename);
@@ -131,6 +149,12 @@ public class HashCacheService
     /// Sets the MD5 hash for a specific page index and mime type in both memory and disk.
     /// </summary>
     public void SetPageHash(string seriesStoragePath, string archiveFilename, int pageIndex, string mimeType, string md5Hash)
+    {
+        lock (GetOrCreateSeriesHashCache(seriesStoragePath))
+            SetPageHashLocked(seriesStoragePath, archiveFilename, pageIndex, mimeType, md5Hash);
+    }
+
+    private void SetPageHashLocked(string seriesStoragePath, string archiveFilename, int pageIndex, string mimeType, string md5Hash)
     {
         var chapter = GetChapterHash(seriesStoragePath, archiveFilename);
         if (chapter == null)
@@ -206,18 +230,16 @@ public class HashCacheService
         if (_memoryCache.TryGetValue(key, out var cached))
             return cached;
 
+        // GetOrAdd: two first loads must end up sharing one object, since
+        // callers lock on it.
         var fromDisk = LoadSeriesHashCache(seriesStoragePath);
-        if (fromDisk != null)
-        {
-            _memoryCache[key] = fromDisk;
-        }
-
-        return fromDisk;
+        return fromDisk == null ? null : _memoryCache.GetOrAdd(key, fromDisk);
     }
 
     private SeriesHashCache GetOrCreateSeriesHashCache(string seriesStoragePath)
     {
-        return GetOrLoadSeriesHashCache(seriesStoragePath) ?? new SeriesHashCache();
+        return GetOrLoadSeriesHashCache(seriesStoragePath)
+            ?? _memoryCache.GetOrAdd(NormalizeSeriesPath(seriesStoragePath), _ => new SeriesHashCache());
     }
 
     // ──────────────────────────────────────────────────────────────────────────

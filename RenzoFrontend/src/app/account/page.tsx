@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { Check, KeyRound, Lock, Mail, MonitorSmartphone, Radio, UserRound, Upload } from "lucide-react";
+import { Check, KeyRound, Lock, Mail, MonitorSmartphone, Radio, Sparkles, UserRound, Upload } from "lucide-react";
 import { toast } from "sonner";
 import {
   Card,
@@ -19,10 +19,12 @@ import { userService } from "@/lib/api/services/userService";
 import { fetchGravatarBase64 } from "@/lib/gravatar";
 import { SiteLoginsSection } from "@/components/comp/settings/site-logins-section";
 import { DevicesSection } from "@/components/comp/settings/devices-section";
+import { AccountContentPreferences } from "@/components/comp/settings/content-preferences-section";
 import { ScrobblerSettings } from "@/components/comp/scrobbler/scrobbler-settings";
 
 const ACCOUNT_SECTIONS = [
   { id: "account", title: "Account", icon: UserRound },
+  { id: "content", title: "Content Preferences", icon: Sparkles },
   { id: "devices", title: "Devices", icon: MonitorSmartphone },
   { id: "site-logins", title: "Site Logins", icon: KeyRound },
   { id: "scrobbler", title: "Scrobbler", icon: Radio },
@@ -278,6 +280,20 @@ export default function AccountPage() {
               {savingAvatar ? "Saving…" : "Save avatar"}
             </Button>
           </CardContent>
+        </Card>
+        )}
+
+        {/* Content Preferences — this user's own languages and 18+ setting */}
+        {activeSectionId === "content" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Content Preferences</CardTitle>
+            <CardDescription>
+              Your languages and content filters. They apply to you only; anything you leave alone
+              follows the server&apos;s defaults.
+            </CardDescription>
+          </CardHeader>
+          <AccountContentPreferences />
         </Card>
         )}
 

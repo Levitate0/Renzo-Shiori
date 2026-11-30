@@ -49,18 +49,15 @@ namespace RenzoBackend.Extensions
                     return extPath;
             }
 
-            // Scan directory for matching files (an empty stem would match anything)
+            // Same name under any other extension. Exact stem only: "contains"
+            // answered "Chapter 1" with "Chapter 10.cbz" (review finding 103).
             string stem = System.IO.Path.GetFileNameWithoutExtension(chapterFilename)!;
             if (string.IsNullOrWhiteSpace(stem))
                 return null;
             foreach (string file in Directory.GetFiles(seriesAbsolutePath))
             {
-                string fileName = System.IO.Path.GetFileName(file);
-                if (fileName.Contains(stem,
-                    StringComparison.OrdinalIgnoreCase))
-                {
+                if (string.Equals(System.IO.Path.GetFileNameWithoutExtension(file), stem, StringComparison.OrdinalIgnoreCase))
                     return file;
-                }
             }
 
             return null;

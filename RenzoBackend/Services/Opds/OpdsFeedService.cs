@@ -190,13 +190,34 @@ public class OpdsFeedService
         s.Nsfw || AdultContentClassifier.IsAdult(s.Genre)
         || (s.Sources?.Any(src => AdultContentClassifier.IsAdult(src.Genre)) ?? false);
 
+    // The user's library with each series' sources, minus their chapter lists:
+    // those are most of the bytes, and feeds that only list series or sources
+    // loaded the whole library's chapters per request (review finding 102).
+    private Task<List<SeriesEntity>> LibraryWithoutChaptersAsync(UserEntity user, CancellationToken token)
+        => LibraryWithoutChaptersAsync(_db, user.Id, token);
+
+    internal static async Task<List<SeriesEntity>> LibraryWithoutChaptersAsync(AppDbContext db, Guid userId, CancellationToken token)
+    {
+        List<SeriesEntity> series = await db.Series.AsNoTracking()
+            .Where(s => s.OwnerId == userId || s.OwnerId == Guid.Empty).ToListAsync(token).ConfigureAwait(false);
+        var sources = (await db.SeriesProviders.AsNoTracking()
+            .Where(p => db.Series.Any(s => s.Id == p.SeriesId && (s.OwnerId == userId || s.OwnerId == Guid.Empty)))
+            .Select(p => new SeriesProviderEntity { Id = p.Id, SeriesId = p.SeriesId, Provider = p.Provider, Genre = p.Genre, IsUnknown = p.IsUnknown })
+            .ToListAsync(token).ConfigureAwait(false)).ToLookup(p => p.SeriesId);
+        foreach (SeriesEntity s in series)
+            s.Sources = sources[s.Id].ToList();
+        return series;
+    }
+
     public async Task<string> BuildRootCatalogAsync(UserEntity user, string user_agent, CancellationToken token = default)
     {
-        var allSeries = await VisibleAsync(user, await _db.Series.Include(a=>a.Sources).AsNoTracking()
-            .Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty).ToListAsync(token), token);
+        var allSeries = await VisibleAsync(user, await LibraryWithoutChaptersAsync(user, token), token);
         var categories = _settingsService.DirectSettings?.Categories ?? [];
         var readingSeries = FilterByReading(allSeries, user.Username);
-        var lastSeries = FilterByLast(allSeries);
+        // Only decides whether the folder shows and picks its cover, so the
+        // series' newest-chapter date stands in for the download dates.
+        DateTime since = DateTime.UtcNow.AddMonths(-2);
+        var lastSeries = allSeries.Where(a => a.LastChapterDate > since).ToList();
         string allThumb = await PickRandomThumbnailAsync(user.OpdsPath, allSeries, token);
         var sb = RenderHeader(user, "", $"Renzo Shiori - {EscapeXml(user.Username)}'s Library", user_agent);
         if (readingSeries.Count > 0)
@@ -227,7 +248,7 @@ public class OpdsFeedService
 
         var sb = new StringBuilder();
         BuildHeader(sb, $"renzo:{EscapeXml(user.OpdsPath)}:reading", $"Reading - {EscapeXml(user.Username)}", user_agent);
-        seriesList = FilterByReading(seriesList, user.Username).OrderByDescending(a => a.Sources.Max(s => s.Chapters.Max(c=>c.DownloadDate ?? DateTime.MinValue))).ToList();
+        seriesList = FilterByReading(seriesList, user.Username).OrderByDescending(a => LatestDownload(a)).ToList();
         
         foreach (var series in seriesList.Where(s => s.Sources.Any(sp => !sp.IsUnknown)))
         {
@@ -255,11 +276,14 @@ public class OpdsFeedService
     /// </summary>
     public async Task<string> BuildSeriesFeedAsync(UserEntity user, string id, string title, string user_agent, string? category = null, string? tag = null, string? source = null, bool filterReading = false, bool last = false, CancellationToken token = default)
     {
-        var seriesList = await _db.Series
-            .Include(s => s.Sources)
-            .AsNoTracking()
-            .Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty)
-            .ToListAsync(token);
+        // Only the reading and recently-changed lists sort by download date.
+        var seriesList = filterReading || last
+            ? await _db.Series
+                .Include(s => s.Sources)
+                .AsNoTracking()
+                .Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty)
+                .ToListAsync(token)
+            : await LibraryWithoutChaptersAsync(user, token);
 
         var sb = RenderHeader(user, id, title, user_agent);
         List<SeriesEntity> serlist = await VisibleAsync(user, seriesList, token);
@@ -270,9 +294,9 @@ public class OpdsFeedService
         if (source != null)
             serlist = FilterBySource(serlist, source).OrderBy(a=>a.Title).ToList();
         if (filterReading)
-            serlist = FilterByReading(serlist, user.Username).OrderByDescending(a => a.Sources.Max(s => s.Chapters.Max(c => c.DownloadDate ?? DateTime.MinValue))).ToList();
+            serlist = FilterByReading(serlist, user.Username).OrderByDescending(a => LatestDownload(a)).ToList();
         if (last)
-            serlist = FilterByLast(serlist).OrderByDescending(a => a.Sources.Max(s => s.Chapters.Max(c => c.DownloadDate ?? DateTime.MinValue))).ToList();
+            serlist = FilterByLast(serlist).OrderByDescending(a => LatestDownload(a)).ToList();
         foreach (var series in serlist)
         {
             int totalChapters = series.ChapterCount;
@@ -631,7 +655,7 @@ public class OpdsFeedService
     public async Task<string> BuildSourcesFeedAsync(UserEntity user, string user_agent, CancellationToken token = default)
     {
         // Get all series to find thumbnails per provider
-        var allSeries = await VisibleAsync(user, await _db.Series.Include(a=>a.Sources).AsNoTracking().Where(s => s.OwnerId == user.Id || s.OwnerId == Guid.Empty).ToListAsync(token), token);
+        var allSeries = await VisibleAsync(user, await LibraryWithoutChaptersAsync(user, token), token);
         List<string> allSources = allSeries.SelectMany(a => a.Sources.Where(a=>!string.IsNullOrEmpty(a.Provider)).Select(b=>b.Provider)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(a => a).ToList();
         List<ProviderStorageEntity> provs = await _db.Providers.GroupBy(a=>a.Name).Select(a=>a.First()).ToListAsync(token);
         Dictionary<string, ProviderStorageEntity> provDict = provs.ToDictionary(a => a.Name, a => a);
@@ -748,8 +772,14 @@ public class OpdsFeedService
     private List<SeriesEntity> FilterByLast(List<SeriesEntity> seriesList)
     {
         DateTime last = DateTime.UtcNow.AddMonths(-2); // TODO: Move to appSettings
-        return seriesList.Where(a => a.Sources.SelectMany(s => s.Chapters).Select(b => b.DownloadDate ?? DateTime.MinValue).DefaultIfEmpty(DateTime.MinValue).Max() > last).ToList();
+        return seriesList.Where(a => LatestDownload(a) > last).ToList();
     }
+
+    // Max() over an empty list throws: a source with no chapters made the
+    // reading and recent feeds answer 500 (review finding 103).
+    private static DateTime LatestDownload(SeriesEntity series) =>
+        series.Sources.SelectMany(s => s.Chapters).Select(c => c.DownloadDate ?? DateTime.MinValue)
+            .DefaultIfEmpty(DateTime.MinValue).Max();
 
   
 

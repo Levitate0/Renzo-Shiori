@@ -645,9 +645,17 @@ public static class SeriesExtensions
         if (archives is { Count: > 0 })
         {
             List<Chapter> toBeDeletedChapters = provider.Chapters.ToList();
+            // Each archive keeps its own row. Matching by number alone let
+            // archives sharing a number (volume-named files) overwrite one row,
+            // so all but one were forgotten (review finding 100).
+            HashSet<Chapter> claimed = [];
             foreach (ProviderArchiveSnapshot a in archives)
             {
-                Chapter? pc = provider.Chapters.FirstOrDefault(c => c.Number == a.ChapterNumber);
+                Chapter? pc = provider.Chapters.FirstOrDefault(c => !claimed.Contains(c)
+                                  && string.Equals(c.Filename, a.ArchiveName, StringComparison.OrdinalIgnoreCase))
+                              ?? provider.Chapters.FirstOrDefault(c => !claimed.Contains(c) && c.Number == a.ChapterNumber);
+                if (pc != null)
+                    claimed.Add(pc);
                 if (!completeListing && pc != null && !string.IsNullOrEmpty(pc.Filename))
                 {
                     toBeDeletedChapters.Remove(pc);
@@ -675,6 +683,7 @@ public static class SeriesExtensions
                     pc.DownloadDate = pc.ProviderUploadDate = a.CreationDate;
                     pc.IsDeleted = false;
                     provider.Chapters.Add(pc);
+                    claimed.Add(pc);
                 }
             }
 

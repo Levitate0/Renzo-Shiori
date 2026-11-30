@@ -29,6 +29,7 @@ public class OpdsImageService
     private readonly ILogger<OpdsImageService> _logger;
     private readonly IImageFactory _imageFactory;
     private readonly HashCacheService _hashCacheService;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _startGates = new();
     private readonly AppDbContext _db;
     private readonly ReadStateService _readStateService;
     private readonly SettingsService _settingsService;
@@ -118,19 +119,31 @@ public class OpdsImageService
         // ── Ensure extraction is running for this chapter ──
         // If there's no active extraction for this exact chapter, cancel any other
         // extraction for this user and start one for the requested chapter.
-        if (!_coordinator.TryGetExtraction(userKey, out state) ||
-            state.ChapterCacheKey != cacheKey ||
-            state.ExtractionTask is { IsCompleted: true })
+        // One check-and-start at a time per user: a reader asks for the first
+        // pages in parallel, and each request used to cancel the extraction the
+        // other had just started (review finding 103).
+        SemaphoreSlim gate = _startGates.GetOrAdd(userKey, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(token).ConfigureAwait(false);
+        try
         {
-            _coordinator.CancelActiveExtraction(userKey);
+            if (!_coordinator.TryGetExtraction(userKey, out state) ||
+                state.ChapterCacheKey != cacheKey ||
+                state.ExtractionTask is { IsCompleted: true })
+            {
+                _coordinator.CancelActiveExtraction(userKey);
 
-            // Setup extraction (DB lookup, pages, signals) and fire the task without awaiting it.
-            // The state is stored in the coordinator so we can wait for the page signal.
-            state = await SetupAndFireExtractionAsync(
-                userKey, seriesId, cacheKey, cacheDir, archivePath, chapterFilename, seriesStoragePath, supportedImageFormats);
+                // Setup extraction (DB lookup, pages, signals) and fire the task without awaiting it.
+                // The state is stored in the coordinator so we can wait for the page signal.
+                state = await SetupAndFireExtractionAsync(
+                    userKey, seriesId, cacheKey, cacheDir, archivePath, chapterFilename, seriesStoragePath, supportedImageFormats);
 
-            if (state == null)
-                return (null, null, null);
+                if (state == null)
+                    return (null, null, null);
+            }
+        }
+        finally
+        {
+            gate.Release();
         }
 
         // ── Wait for the specific page to be extracted ──
@@ -726,9 +739,10 @@ public class OpdsImageService
         string seriesStoragePath, string chapterFilename,
         CancellationToken token)
     {
-        string[] allFiles = Directory.GetFiles(cacheDir)
+        // Recursive: pages inside a folder of the archive are extracted into
+        // the same subfolder, and were "not found" here (review finding 103).
+        string[] allFiles = Directory.GetFiles(cacheDir, "*", SearchOption.AllDirectories)
             .Where(f => ArchiveHelperService.ArchiveIsImage(f))
-            .OrderBy(f => f, new NaturalSortComparer())
             .ToArray();
 
         if (allFiles.Length == 0 || pageIndex >= allFiles.Length)
@@ -737,7 +751,7 @@ public class OpdsImageService
         // Group files by their base name (without extension) to handle
         // multiple format variants of the same page
         var groupedFiles = allFiles
-            .GroupBy(f => System.IO.Path.GetFileNameWithoutExtension(f), StringComparer.OrdinalIgnoreCase)
+            .GroupBy(f => System.IO.Path.ChangeExtension(System.IO.Path.GetRelativePath(cacheDir, f), null).Replace('\\', '/'), StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key, new NaturalSortComparer())
             .ToList();
 

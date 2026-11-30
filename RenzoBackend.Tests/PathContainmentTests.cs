@@ -126,6 +126,17 @@ public class PathContainmentTests : IDisposable
     }
 
     [Fact]
+    public void A_missing_chapter_is_not_answered_with_one_that_shares_its_name()
+    {
+        string dir = Path.Combine(_library, "owner", "Series");
+        File.WriteAllText(Path.Combine(dir, "Chapter 10.cbz"), "x");
+        File.WriteAllText(Path.Combine(dir, "Chapter 2.cbr"), "x");
+        Assert.Null(Settings.ResolveChapterPath("owner/Series", "Chapter 1.cbz"));
+        // The same name under another extension is still found.
+        Assert.Equal(Path.Combine(dir, "Chapter 2.cbr"), Settings.ResolveChapterPath("owner/Series", "Chapter 2.cbz"));
+    }
+
+    [Fact]
     public void Chapter_path_still_finds_a_real_chapter()
     {
         string? p = Settings.ResolveChapterPath("owner/Series", "[Src][en] Series 001.cbz");

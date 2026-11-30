@@ -11,7 +11,7 @@ namespace RenzoBackend.Models.Dto;
 /// </summary>
 public class ContentPreferencesDto
 {
-    /// <summary>Language codes, most preferred first. Null clears the override.</summary>
+    /// <summary>Language codes, most preferred first. Null leaves it unchanged.</summary>
     [JsonPropertyName("preferredLanguages")]
     public string[]? PreferredLanguages { get; set; }
 

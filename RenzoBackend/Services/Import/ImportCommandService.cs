@@ -169,6 +169,7 @@ public class ImportCommandService
                     .SelectMany(a => a.Archives, (p, c) => new { Provider = p, Chapter = c })
                     .Where(a => !string.IsNullOrEmpty(a.Chapter.ArchiveName))
                     .ToDictionary(a => a.Chapter, a => a.Provider);
+                int downloaded = chapters.Count;
                 foreach (ProviderArchiveSnapshot archive in archives.Keys)
                 {
                     Chapter? c = chapters.Keys.FirstOrDefault(a => a.Filename!.Equals(archive.ArchiveName!, StringComparison.InvariantCultureIgnoreCase));
@@ -186,8 +187,11 @@ public class ImportCommandService
                 // source still has it): only the download is forgotten. Only a local
                 // or Unknown row, whose file was all there was of it, goes. Nothing
                 // at all when the scan found no archives for the series: that is a
-                // storage hiccup or a moved folder, not every file gone.
-                if (chapters.Count > 0 && archives.Count > 0)
+                // storage hiccup or a moved folder, not every file gone. Nor when
+                // most are missing at once: half-visible storage (one mergerfs
+                // branch absent), the same rule verify uses (review finding 99).
+                bool mostMissing = chapters.Count > 5 && chapters.Count * 2 > downloaded;
+                if (chapters.Count > 0 && archives.Count > 0 && !mostMissing)
                 {
                     foreach (Chapter c in chapters.Keys)
                     {
@@ -877,10 +881,16 @@ public class ImportCommandService
                 acum += step;
                 progress.Report(ProgressStatus.InProgress, (int)acum, $"{import.Info.Title} imported.");
             }
-            SettingsDto finishedSettings = await _settings.GetSettingsAsync(token).ConfigureAwait(false);
-            finishedSettings.IsWizardSetupComplete = true;
-            finishedSettings.WizardSetupStepCompleted = 0;
-            await _settings.SaveSettingsAsync(finishedSettings, false, token).ConfigureAwait(false);
+            // Ends first-run setup only when the owner account exists: the
+            // account step comes after the import, and a finished import closed
+            // the wizard before it (review finding 114).
+            if (importOwnerId != Guid.Empty)
+            {
+                SettingsDto finishedSettings = await _settings.GetSettingsAsync(token).ConfigureAwait(false);
+                finishedSettings.IsWizardSetupComplete = true;
+                finishedSettings.WizardSetupStepCompleted = 0;
+                await _settings.SaveSettingsAsync(finishedSettings, false, token).ConfigureAwait(false);
+            }
             progress.Report(ProgressStatus.Completed, 100, $"Import completed for {imports.Count} series");
             _logger.LogInformation("Import completed for {count} series.", imports.Count);
             return JobResult.Success;

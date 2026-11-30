@@ -145,4 +145,27 @@ public class ChapterListTests
         Assert.Equal(["k 1.cbz", "k 2.cbz", "k 3.cbz"], p.Chapters.Select(c => c.Filename));
         Assert.All(p.Chapters, c => Assert.False(c.IsDeleted));
     }
+
+    [Fact]
+    public void Archives_sharing_a_number_each_keep_a_row()
+    {
+        var p = Source("Local", 0, Ch(1));
+        p.AssignArchives([
+            new Models.ProviderArchiveSnapshot { ChapterNumber = 1, ArchiveName = "Vol 1 part A.cbz" },
+            new Models.ProviderArchiveSnapshot { ChapterNumber = 1, ArchiveName = "Vol 1 part B.cbz" },
+        ]);
+        Assert.Equal(["Vol 1 part A.cbz", "Vol 1 part B.cbz"], p.Chapters.Select(c => c.Filename).OrderBy(f => f));
+    }
+
+    [Fact]
+    public void A_rescan_matches_an_archive_to_its_own_row_by_file_name()
+    {
+        var p = Source("Local", 0, Ch(1, "Vol 1 part A.cbz"), Ch(1, "Vol 1 part B.cbz"));
+        p.AssignArchives([
+            new Models.ProviderArchiveSnapshot { ChapterNumber = 1, ArchiveName = "Vol 1 part B.cbz" },
+            new Models.ProviderArchiveSnapshot { ChapterNumber = 1, ArchiveName = "Vol 1 part A.cbz" },
+        ]);
+        Assert.Equal(2, p.Chapters.Count);
+        Assert.Equal(["Vol 1 part A.cbz", "Vol 1 part B.cbz"], p.Chapters.Select(c => c.Filename).OrderBy(f => f));
+    }
 }

@@ -104,7 +104,7 @@ namespace RenzoBackend.Controllers
             if (!TryGetUserId(out var userId))
                 return Unauthorized();
 
-            await _contentPrefs.SaveAsync(userId, body.PreferredLanguages, body.NsfwVisibility,
+            await _contentPrefs.SaveChangedAsync(userId, body.PreferredLanguages, body.NsfwVisibility,
                 body.DownloadAllChapters, token).ConfigureAwait(false);
 
             ContentPreferences p = await _contentPrefs.ForUserAsync(userId, token).ConfigureAwait(false);

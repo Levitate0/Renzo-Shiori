@@ -341,6 +341,14 @@ namespace RenzoBackend.Services.Background
                             // Skip anything already living in a category folder.
                             if (Series.SeriesRelocationService.SplitPath(s.StoragePath, categories).category != null)
                                 continue;
+                            // Only move what is on disk. With storage not yet mounted every
+                            // folder is "missing" and the relocator would repoint the row
+                            // alone, leaving it aimed at an empty path (review finding 99).
+                            if (settings.ResolveSeriesAbsolutePath(s.StoragePath) is not { } abs || !Directory.Exists(abs))
+                            {
+                                skipped++;
+                                continue;
+                            }
 
                             IEnumerable<string> providerNames = s.Sources
                                 .Select(p => p.Provider)
