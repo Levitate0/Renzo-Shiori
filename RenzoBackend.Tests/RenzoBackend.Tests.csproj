@@ -17,6 +17,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../RenzoBackend/RenzoBackend.csproj" />
     <!-- The bundled OAuth proxy's guard and store are unit-tested here too. Only
          its source is shared: referencing the project would drag a second web

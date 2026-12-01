@@ -390,6 +390,19 @@ namespace Mihon.ExtensionsBridge.Core.Services
                 _logger.LogError(ex, "Error downloading artifacts for {Package} v{Version}.", workUnit.Entry.Extension.Package, workUnit.Entry.Extension.Version);
                 throw;
             }
+            // Signed by the repo's own key, as Mihon checks (review finding 27): a
+            // compromised CDN or index can't hand over someone else's code.
+            if (!string.IsNullOrWhiteSpace(repository.Fingerprint))
+            {
+                string? signer = Utilities.ApkSignature.SigningCertSha256(apkDestination);
+                if (!string.Equals(signer, repository.Fingerprint.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(apkDestination);
+                    _logger.LogError("Refused {Package} v{Version}: its signer {Signer} is not {Repository}'s key {Fingerprint}.",
+                        workUnit.Entry.Extension.Package, workUnit.Entry.Extension.Version, signer ?? "(unsigned or invalid)", repository.Name, repository.Fingerprint);
+                    throw new InvalidOperationException($"{workUnit.Entry.Extension.Package} is not signed by {repository.Name}'s key, so it was not installed.");
+                }
+            }
             workUnit.Entry.Name = workUnit.Entry.Extension.GetName();
             workUnit.Entry.DownloadUTC = DateTimeOffset.UtcNow;
             workUnit.Entry.DownloadUrl = apkUrl;

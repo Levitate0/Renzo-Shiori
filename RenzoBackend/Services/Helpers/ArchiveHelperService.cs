@@ -71,17 +71,6 @@ namespace RenzoBackend.Services.Helpers
         }
 
 
-        public async Task UpdateTitleAndAddComicInfoAsync(Guid seriesId, bool onlyDownloadByRenzo = true,
-         CancellationToken token = default)
-        {
-            Models.Database.SeriesEntity? series = await _db.Series
-                .Include(s => s.Sources).AsNoTracking()
-                .FirstOrDefaultAsync(s => s.Id == seriesId, token).ConfigureAwait(false);
-            if (series == null)
-                return;
-            await UpdateTitleAndAddComicInfoAsync(series, onlyDownloadByRenzo, token).ConfigureAwait(false);
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-        }
         public async Task UpdateTitleAndAddComicInfoAsync(Models.Database.SeriesEntity series, bool onlyDownloadByRenzo = true, CancellationToken token = default)
         {
             SettingsDto settings = await _settings.GetSettingsAsync(token);
@@ -213,7 +202,14 @@ namespace RenzoBackend.Services.Helpers
             foreach (var series in allSeries)
             {
                 reporter.Report(ProgressStatus.InProgress, (decimal)acum, $"Updating {series.Title}...");
-                await UpdateTitleAndAddComicInfoAsync(series, onlyDownloadByRenzo, token);
+                // Under the series lock, as every other chapter-list writer is: a
+                // download finishing mid-rename lost its row (review finding 34).
+                // The tracker is cleared so the chapter list is read fresh inside it.
+                using (await Downloads.DownloadCommandService.SeriesLock.LockAsync(series.Id.ToString(), token).ConfigureAwait(false))
+                {
+                    _db.ChangeTracker.Clear();
+                    await UpdateTitleAndAddComicInfoAsync(series, onlyDownloadByRenzo, token).ConfigureAwait(false);
+                }
                 acum += step;
             }
             _logger.LogInformation("Completed bulk update of all series titles and ComicInfo.xml.");
