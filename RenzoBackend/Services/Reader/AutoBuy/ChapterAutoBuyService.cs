@@ -297,9 +297,17 @@ public class ChapterAutoBuyService
                 return Fail("no-button", $"Couldn't find a button on {site}'s chapter page to buy this chapter with coins, so it has to be bought by hand.", site);
         }
 
-        // The definitive test: does the source hand over the pages now?
-        if (await PagesNowAsync(seriesId, chapterNumber, ownerId, token).ConfigureAwait(false))
-            return new AutoBuyResultDto { Status = "bought", Provider = site, Price = i.Price, Balance = i.Balance };
+        // The definitive test: does the source hand over the pages now? After a
+        // press, a site can take a few seconds to hand out a chapter it has just
+        // sold (Magus Manga: ~15 s), so a press gets a few more looks before
+        // the buy is called failed.
+        for (int look = 0; ; look++)
+        {
+            if (await PagesNowAsync(seriesId, chapterNumber, ownerId, token).ConfigureAwait(false))
+                return new AutoBuyResultDto { Status = "bought", Provider = site, Price = i.Price, Balance = i.Balance };
+            if (!i.Clicked || look >= PostBuyRechecks.Length) break;
+            await Task.Delay(PostBuyRechecks[look], token).ConfigureAwait(false);
+        }
 
         if (run.NoCoins)
             return Fail("no-coins", $"The account linked to {site} does not have enough coins to buy this chapter." +
@@ -313,6 +321,9 @@ public class ChapterAutoBuyService
             ? $"Pressed \"{i.Buttons.FirstOrDefault()}\" on {site}, but the chapter still doesn't open. {site} may need a step only a person can do."
             : $"The chapter page on {site} opened without a buy button, yet the chapter still doesn't load here.", site, i.Price, i.Balance);
     }
+
+    /// <summary>Waits between page checks after a press: about 30 s in all.</summary>
+    internal static readonly TimeSpan[] PostBuyRechecks = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(15)];
 
     /// <summary>
     /// The spender's own working login for a site, never anyone else's: coins
