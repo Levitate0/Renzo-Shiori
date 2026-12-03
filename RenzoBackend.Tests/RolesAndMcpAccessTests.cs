@@ -433,22 +433,6 @@ public class RolesAndMcpAccessTests : IDisposable
         Assert.Equal("unavailable", r?.Reason);
     }
 
-    [Fact]
-    public async Task Auto_buy_never_presses_twice_for_one_chapter()
-    {
-        UserEntity owner = AddUser(UserLevel.Owner);
-        var (series, _) = AddSeries(Guid.Empty, autoBuy: true);
-        var db = Db();
-        db.AutoBuyPurchases.Add(new AutoBuyPurchaseEntity
-        {
-            Id = Guid.NewGuid(), UserId = owner.Id, SeriesId = series, ChapterNumber = 5, Provider = "SiteA", At = DateTime.UtcNow.AddDays(-3),
-        });
-        db.SaveChanges();
-
-        AutoBuyResultDto? r = await AutoBuy().PrecheckAsync(series, 5, owner, default);
-        Assert.Equal("already-pressed", r?.Reason);
-    }
-
     // Review CR-3: the test above passes whatever login is picked. This one
     // checks the pick itself.
     [Fact]

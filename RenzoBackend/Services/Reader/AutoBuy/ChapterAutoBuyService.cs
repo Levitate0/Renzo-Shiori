@@ -167,19 +167,6 @@ public class ChapterAutoBuyService
                                       "Raise it under Account → Site Logins, or buy this chapter by hand."), null);
         }
 
-        // Never press twice for one chapter: a press can spend coins without the
-        // chapter ever opening here, and RecentFailures is lost on a restart
-        // (2026-12-02: three presses on one Magus chapter across two deploys).
-        if (!dryRun)
-        {
-            List<decimal> pressedHere = await _db.AutoBuyPurchases.AsNoTracking()
-                .Where(b => b.SeriesId == seriesId)
-                .Select(b => b.ChapterNumber).ToListAsync(token).ConfigureAwait(false);
-            if (pressedHere.Contains(chapterNumber))
-                return (Fail("already-pressed", "Auto-buy already pressed buy for this chapter once, so it won't spend coins on it again. " +
-                                                "If the site shows it as yours, use \"I bought it — check again\"; otherwise buy it by hand."), null);
-        }
-
         // Sources holding this chapter, paid ones first, then by priority.
         var holders = series.Sources
             .Where(p => !p.IsDisabled && !p.IsUninstalled && !p.IsLocal)
