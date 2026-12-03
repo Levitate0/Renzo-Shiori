@@ -88,3 +88,16 @@ test('a cookie banner is not the purchase confirmation (finding 123)', () => {
   for (const t of ['We use cookies to improve your experience. OK', 'Privacy settings: Accept', 'Are you sure? OK'])
     assert.ok(!aboutBuy(t), t);
 });
+
+test('a buy button is pressed only once it has stayed put (EZmanga/Magus, 2026-12-02)', () => {
+  const { steady } = window.__rzAutoBuyRules;
+  const ssr = { isConnected: true }, live = { isConnected: true };
+  assert.ok(!steady(ssr, 0));
+  assert.ok(!steady(ssr, 2000));
+  assert.ok(!steady(null, 2500));     // swapped for a loading view
+  assert.ok(!steady(live, 3000));     // the live button: the clock starts again
+  assert.ok(!steady(live, 5500));
+  assert.ok(steady(live, 6000));
+  live.isConnected = false;
+  assert.ok(!steady(live, 9000));
+});

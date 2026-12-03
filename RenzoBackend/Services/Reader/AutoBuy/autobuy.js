@@ -153,6 +153,18 @@
       vis);
   }
 
+  // A server-rendered page shows its buy button before its script is live, and
+  // some then swap it for a loading view while they check the sign-in: a click
+  // in that window does nothing (EZmanga/Magus, 2026-12-02). Only a button that
+  // has stayed the same element for STEADY_MS counts. Kept on window: the
+  // script is injected afresh for every step.
+  var STEADY_MS = 3000;
+  function steady(e, now) {
+    var s = window.__rzSeen;
+    if (!e || !s || s.e !== e || e.isConnected === false) { window.__rzSeen = e ? { e: e, at: now } : null; return false; }
+    return now - s.at >= STEADY_MS;
+  }
+
   function confirmInDialog() {
     var ds = dialogs();
     for (var i = 0; i < ds.length; i++) {
@@ -161,7 +173,9 @@
       var bs = ds[i].querySelectorAll("button,a,[role=button],input[type=submit],input[type=button]");
       for (var j = 0; j < bs.length; j++) {
         var b = bs[j], t = label(b);
-        if (!vis(b) || !t || t.length > 60) continue;
+        // The confirm can stay disabled until the dialog has loaded the balance;
+        // a click then does nothing, so wait for it instead of counting it.
+        if (!vis(b) || !t || t.length > 60 || b.disabled || b.getAttribute("aria-disabled") === "true") continue;
         if (/\b(cancel|no|close|back|later)\b/i.test(t) || MONEY.test(t) || NOT_ONE_CHAPTER.test(t) || SIGN_IN.test(t) || MULTI.test(t) || PACK.test(t)) continue;
         if (/\b(confirm|yes|unlock|buy|purchase|ok|okay|continue|spend|proceed|use)\b/i.test(t)) { b.click(); return t; }
       }
@@ -212,7 +226,11 @@
     // Wait for the page to finish deciding what it shows: an app that checks
     // the sign-in after loading renders "sign in to unlock" first and the buy
     // button a moment later.
-    if (step === "settle") return candidates().length > 0 || readable() ? "settled" : null;
+    if (step === "settle") {
+      var cs = candidates();
+      if (cs.length === 0) { steady(null, 0); return readable() ? "settled" : null; }
+      return steady(cs[0].e, Date.now()) ? "settled" : null;
+    }
     if (!s.clicked) return "skip";
     var now = bodyText();
     if (count(NO_COINS, now) > (s.noCoins || 0)) {
@@ -340,6 +358,6 @@
   }
 
   // For the tests in autobuy.test.mjs; the page gains nothing from these.
-  window.__rzAutoBuyRules = { eligible: eligible, dialogOk: dialogOk, aboutBuy: aboutBuy, sameSite: sameSite, saidKind: saidKind, forChapter: forChapter, overLimit: overLimit, coinPrice: coinPrice };
+  window.__rzAutoBuyRules = { eligible: eligible, dialogOk: dialogOk, aboutBuy: aboutBuy, sameSite: sameSite, steady: steady, saidKind: saidKind, forChapter: forChapter, overLimit: overLimit, coinPrice: coinPrice };
   return true;
 })();
