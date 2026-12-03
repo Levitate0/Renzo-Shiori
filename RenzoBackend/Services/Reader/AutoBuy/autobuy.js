@@ -27,13 +27,13 @@
   // Never a single-chapter purchase: real money, coin packs, bundles, top-ups,
   // plans. A price with cents ("4,99", "15.00") is money too.
   var MONEY = /[$€£¥₩₹₱₽₺₫฿]|zł|\b(usd|eur|gbp|cad|aud|inr|php|idr|brl|pln|rub|thb|vnd|jpy|krw|rp|paypal|card)\b|\d[.,]\d{2}\b/i;
-  var NOT_ONE_CHAPTER = /\b(all|bundle|packs?|package|season|volume|wallet|top ?up|recharge|subscribe|subscription|vip|membership|pass|gift|earn|shop|store|get( my)? coins|(buy|purchase|get) (more )?coins|download|entire|whole|batch|bulk|premium|plans?|monthly|month|yearly|annual|lifetime|unlimited|unlock (the )?series)\b/i;
+  var NOT_ONE_CHAPTER = /\b(all|bundle|packs?|package|season|volume|wallet|top ?up|recharge|subscribe|subscription|vip|membership|pass|gift|earn|shop|store|get( my)? coins|(buy|purchase|get) (more )?coins|download|entire|whole|batch|bulk|premium(?! (chapter|episode))|plans?|monthly|month|yearly|annual|lifetime|unlimited|unlock (the )?series)\b/i;
   // "Unlock 10 chapters", "next 3 episodes": anything but one.
   var MULTI = /\b(?!1\b)\d+\s*(chapters?|episodes?|eps?)\b/i;
   // "Buy 100 coins", "Get 500 points": a pack, whatever else the label says.
   var PACK = /\b(buy|get|purchase|add)\s+\d[\d,.]*\s*(coins?|points?|gems?|tokens?|credits?)\b/i;
   // A confirm dialog that talks about any of these is not a one-chapter buy.
-  var BULK_DIALOG = /\b(subscribe|subscription|membership|vip|premium|top ?up|recharge|bundle|entire|whole series|all chapters|auto[- ]?renew)\b/i;
+  var BULK_DIALOG = /\b(subscribe|subscription|membership|vip|premium(?! (chapter|episode))|top ?up|recharge|bundle|entire|whole series|all chapters|auto[- ]?renew)\b/i;
   var BUY = /\b(unlock|buy|purchase)\b|\bread (now )?for\b/i;
   var SIGN_IN = /\b(log ?in|sign ?in|register|sign ?up)\b/i;
   var BAD_HREF = /\/(coins?|coin-shop|wallet|shop|store|login|signin|sign-in|register|signup|account|premium|subscribe)\b/i;

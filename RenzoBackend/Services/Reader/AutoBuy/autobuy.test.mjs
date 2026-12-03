@@ -101,3 +101,10 @@ test('a buy button is pressed only once it has stayed put (EZmanga/Magus, 2026-1
   live.isConnected = false;
   assert.ok(!steady(live, 9000));
 });
+
+test('"premium chapter" is one chapter; a premium plan is not (Magus/EZmanga, 2026-12-03)', () => {
+  assert.ok(dialogOk('Unlock Chapter This premium chapter is waiting to be unlocked. Ready to dive in? Chapter 208 Cost to Unlock: 100 coins Your Balance: 1250 coins Unlock Chapter for 100 coins Cancel'));
+  assert.ok(eligible('Unlock premium chapter'));
+  assert.ok(!dialogOk('Go premium: read everything for 300 coins'));
+  assert.ok(!eligible('Get Premium'));
+});
