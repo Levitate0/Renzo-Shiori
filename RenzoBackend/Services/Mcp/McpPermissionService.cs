@@ -18,7 +18,7 @@ public class McpPermissionService : IMcpPermissionService
         ["get_latest_series"] = UserLevel.User,
 
         // ── Series Write (Manager+) ──
-        ["add_series"] = UserLevel.Manager,
+        ["add_series"] = UserLevel.User, // to the caller's own library, as POST /api/serie
         ["update_series"] = UserLevel.Manager,
         ["update_all_series"] = UserLevel.Manager,
         ["verify_series"] = UserLevel.Manager,

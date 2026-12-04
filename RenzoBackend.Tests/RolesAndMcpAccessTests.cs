@@ -97,7 +97,7 @@ public class RolesAndMcpAccessTests : IDisposable
     [InlineData("remove_series", UserLevel.Admin)]              // DELETE /api/series
     [InlineData("uninstall_extension", UserLevel.Admin)]        // POST /api/provider/uninstall
     [InlineData("install_extension", UserLevel.Manager)]        // POST /api/provider/install
-    [InlineData("add_series", UserLevel.Manager)]               // POST /api/series
+    [InlineData("add_series", UserLevel.User)]                  // POST /api/serie (own library)
     [InlineData("update_all_series", UserLevel.Manager)]        // POST /api/series/update-all
     public void Mcp_tool_level_matches_its_rest_twin(string tool, UserLevel rest)
     {

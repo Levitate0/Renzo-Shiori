@@ -44,10 +44,11 @@ export function usePermission(permission: PermissionKey): boolean {
     case "canViewNSFW":
     case "canRequestSeries":
     case "canBrowseSources":
+    // Everyone adds to their own library (the server scopes it to the caller).
+    case "canAddSeries":
       return true;
 
     // Management-level: Manager and above.
-    case "canAddSeries":
     case "canEditSeries":
     case "canManageDownloads":
     case "canManageJobs":

@@ -766,7 +766,9 @@ namespace RenzoBackend.Controllers
         /// <param name="token">Cancellation token.</param>
         /// <returns>The ID of the newly created series.</returns>
         [HttpPost]
-        [RequireUserLevel(UserLevel.Manager)]
+        // Every account adds to its own library: the add is stored under the
+        // caller's folder and refuses to merge into another user's series.
+        [RequireUserLevel(UserLevel.User)]
         [ProducesResponseType(typeof(object), 200)]
         [ProducesResponseType(400)]
         [ProducesResponseType(500)]

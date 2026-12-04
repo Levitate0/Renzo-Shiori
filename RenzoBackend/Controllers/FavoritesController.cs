@@ -270,7 +270,10 @@ public class FavoritesController : ControllerBase
         bool listExists = await _db.FavoriteLists.AnyAsync(l => l.Id == id && l.UserId == userId, token).ConfigureAwait(false);
         if (!listExists)
             return NotFound();
-        bool seriesExists = await _db.Series.AnyAsync(s => s.Id == dto.SeriesId, token).ConfigureAwait(false);
+        // Only series the caller can open: another account's library stays out of theirs.
+        bool isOwner = (HttpContext.Items["User"] as UserEntity)?.Level == Models.Enums.UserLevel.Owner;
+        bool seriesExists = await _db.Series.AnyAsync(s => s.Id == dto.SeriesId
+            && (isOwner || s.OwnerId == userId || s.OwnerId == Guid.Empty), token).ConfigureAwait(false);
         if (!seriesExists)
             return BadRequest(new { error = "Series not found" });
 

@@ -199,4 +199,18 @@ public class FavoritesOrderTests : IDisposable
         Assert.Equal(200, Outcome(await Reorder(Me, null, a, b, c)).Status);
         Assert.Equal([a, b, c], await Shown(Me, null));
     }
+
+    [Fact]
+    public async Task A_collection_takes_only_the_callers_own_series()
+    {
+        var db = Db();
+        var mine = new SeriesEntity { Id = Guid.NewGuid(), Title = "Mine", StoragePath = "me/a", OwnerId = Me };
+        var theirs = new SeriesEntity { Id = Guid.NewGuid(), Title = "Theirs", StoragePath = "them/b", OwnerId = Them };
+        db.Series.AddRange(mine, theirs);
+        db.SaveChanges();
+        Guid list = List(Me, 0);
+
+        Assert.IsType<OkObjectResult>(await As(Me).AddItemAsync(list, new FavoriteItemRequestDto { SeriesId = mine.Id }));
+        Assert.IsType<BadRequestObjectResult>(await As(Me).AddItemAsync(list, new FavoriteItemRequestDto { SeriesId = theirs.Id }));
+    }
 }
