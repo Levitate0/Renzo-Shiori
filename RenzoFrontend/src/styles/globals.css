@@ -4170,3 +4170,10 @@
     display: none !important;
   }
 }
+/* iOS Safari zooms the whole page in when a field under 16px is focused, and
+   the page then stays wider than the screen. iOS only, so desktop sizes stay. */
+@supports (-webkit-touch-callout: none) {
+  input, textarea, select {
+    font-size: 16px !important;
+  }
+}

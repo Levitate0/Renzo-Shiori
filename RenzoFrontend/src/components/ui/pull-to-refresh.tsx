@@ -43,6 +43,7 @@ export function PullToRefresh({
   const [isPulling, setIsPulling] = useState(false);
 
   const startYRef = useRef<number | null>(null);
+  const startXRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollParentRef = useRef<HTMLElement | null>(null);
   const isRefreshingRef = useRef(false);
@@ -75,6 +76,7 @@ export function PullToRefresh({
       // Only trigger if the scroll container is at the top
       if (getScrollTop() > 2) return;
       startYRef.current = e.touches[0]?.clientY ?? null;
+      startXRef.current = e.touches[0]?.clientX ?? 0;
     },
     [disabled, isDrawerOpen, getScrollTop]
   );
@@ -92,6 +94,14 @@ export function PullToRefresh({
       const touch = e.touches[0];
       if (!touch) return;
       const deltaY = touch.clientY - startYRef.current;
+      // A sideways swipe (e.g. the filter ribbon) is not a pull: let go of it
+      // for good, or iOS cancels that row's scroll when the finger drifts down.
+      if (Math.abs(touch.clientX - startXRef.current) > deltaY) {
+        startYRef.current = null;
+        setPullDistance(0);
+        setIsPulling(false);
+        return;
+      }
       if (deltaY < 0) {
         // User swiping up — not our concern
         setPullDistance(0);
