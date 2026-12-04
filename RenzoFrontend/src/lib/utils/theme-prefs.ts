@@ -18,6 +18,14 @@ export interface ThemePrefs {
   accentCustom?: string;
   /** Highest first-run walkthrough version this user has completed/skipped. */
   onboardedVersion?: number;
+  /** Browse filters a new session starts with (null in a write removes them). */
+  browseDefaults?: BrowseDefaults | null;
+}
+
+export interface BrowseDefaults {
+  sourceId: string | null;
+  genres: string[];
+  excludeGenres: string[];
 }
 
 export function parseThemePrefs(json?: string | null): ThemePrefs {

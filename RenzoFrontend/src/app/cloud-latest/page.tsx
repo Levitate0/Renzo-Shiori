@@ -32,6 +32,9 @@ import {
 } from "@/components/comp/series/spotlight-hero";
 import { AddSeries } from "@/components/comp/series/add-series";
 import { usePermission } from "@/hooks/use-permission";
+import { useAuth } from "@/contexts/auth-context";
+import { readBrowseDefaults, saveBrowseDefaults } from "@/lib/utils/browse-defaults";
+import { toast } from "sonner";
 
 const ITEMS_PER_PAGE = 40; // Increased to ensure screen fill
 const MAX_VISIBLE_GENRES = 200;
@@ -79,6 +82,8 @@ const SESSION_KEYS = {
   search: "ren_cloud_search",
   genres: "ren_cloud_genres",
   excludeGenres: "ren_cloud_exclude_genres",
+  // Set once the account's saved default filters were applied this session.
+  defaultsApplied: "ren_cloud_defaults_applied",
 };
 
 // Read a value from sessionStorage, returning fallback when absent or empty.
@@ -238,10 +243,61 @@ export default function CloudLatestPage() {
     setExcludedGenres([]);
   }, [setSelectedGenres, setExcludedGenres]);
 
-  const activeTagCount = selectedGenres.length + excludedGenres.length;
-
   const { debouncedSearchTerm } = useSearch();
   const [hideAdult, toggleHideAdult] = useHideAdult();
+
+  // With 18+ hidden, adult tags drop out of the filter: an included one would
+  // only match titles that are then hidden, and their chips would name them.
+  // The lists themselves keep them, so turning 18+ back on restores them.
+  const activeIncluded = useMemo(
+    () => (hideAdult ? selectedGenres.filter((g) => !isAdultTag(g)) : selectedGenres),
+    [selectedGenres, hideAdult],
+  );
+  const activeExcluded = useMemo(
+    () => (hideAdult ? excludedGenres.filter((g) => !isAdultTag(g)) : excludedGenres),
+    [excludedGenres, hideAdult],
+  );
+  const activeTagCount = activeIncluded.length + activeExcluded.length;
+
+  // Saved default filters (per account, in the preferences blob): a new
+  // session starts from them; the tag popover saves or restores them.
+  const { user, isLoading: isAuthLoading, refreshAuth } = useAuth();
+  const savedDefaults = useMemo(() => readBrowseDefaults(user?.preferences), [user?.preferences]);
+  useEffect(() => {
+    if (isAuthLoading || !user || sessionStorage.getItem(SESSION_KEYS.defaultsApplied)) return;
+    sessionStorage.setItem(SESSION_KEYS.defaultsApplied, "1");
+    if (!savedDefaults) return;
+    setSelectedSourceId(savedDefaults.sourceId);
+    setSelectedGenres(savedDefaults.genres);
+    setExcludedGenres(savedDefaults.excludeGenres);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per session, when the account is known
+  }, [isAuthLoading, user]);
+
+  const sameAsDefaults =
+    (savedDefaults?.sourceId ?? null) === selectedSourceId &&
+    buildGenreKey(savedDefaults?.genres ?? []).join("|") === buildGenreKey(selectedGenres).join("|") &&
+    buildGenreKey(savedDefaults?.excludeGenres ?? []).join("|") === buildGenreKey(excludedGenres).join("|");
+
+  const saveDefaults = useCallback(async () => {
+    try {
+      await saveBrowseDefaults({ sourceId: selectedSourceId, genres: selectedGenres, excludeGenres: excludedGenres });
+      await refreshAuth();
+      toast.success(
+        selectedSourceId || selectedGenres.length || excludedGenres.length
+          ? "Saved as your default Browse filters"
+          : "Default Browse filters cleared",
+      );
+    } catch {
+      toast.error("Could not save the default filters");
+    }
+  }, [selectedSourceId, selectedGenres, excludedGenres, refreshAuth]);
+
+  const restoreDefaults = useCallback(() => {
+    setSelectedSourceId(savedDefaults?.sourceId ?? null);
+    setSelectedGenres(savedDefaults?.genres ?? []);
+    setExcludedGenres(savedDefaults?.excludeGenres ?? []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setSelectedSourceId is a plain wrapper
+  }, [savedDefaults, setSelectedGenres, setExcludedGenres]);
   const { data: sources } = useSearchSources();
   const { data: genresData, isLoading: isGenresLoading } = useLatestGenres();
 
@@ -278,8 +334,8 @@ export default function CloudLatestPage() {
   const selectedGenresSignature = useMemo(
     // "+" and "-" sides kept apart in the signature: swapping a tag from
     // included to excluded must read as a different filter and reset paging.
-    () => `${buildGenreKey(selectedGenres).join("|")}!${buildGenreKey(excludedGenres).join("|")}`,
-    [selectedGenres, excludedGenres]
+    () => `${buildGenreKey(activeIncluded).join("|")}!${buildGenreKey(activeExcluded).join("|")}`,
+    [activeIncluded, activeExcluded]
   );
 
   // Reset pagination when filters change (but NOT for card width changes)
@@ -298,13 +354,13 @@ export default function CloudLatestPage() {
   // Genres to pass to the API/hook — undefined when none selected so callers
   // can treat it as "no filter" and skip the param entirely.
   const genresArg = useMemo(
-    () => (selectedGenres.length > 0 ? selectedGenres : undefined),
-    [selectedGenres]
+    () => (activeIncluded.length > 0 ? activeIncluded : undefined),
+    [activeIncluded]
   );
 
   const excludeGenresArg = useMemo(
-    () => (excludedGenres.length > 0 ? excludedGenres : undefined),
-    [excludedGenres]
+    () => (activeExcluded.length > 0 ? activeExcluded : undefined),
+    [activeExcluded]
   );
 
   // Fetch latest series data
@@ -626,19 +682,19 @@ export default function CloudLatestPage() {
     if (activeTagCount === 0) return "Tags";
     // A lone tag still reads better named than counted, either way round.
     if (activeTagCount === 1) {
-      return selectedGenres.length === 1
-        ? `Tag: ${selectedGenres[0]!}`
-        : `Not: ${excludedGenres[0]!}`;
+      return activeIncluded.length === 1
+        ? `Tag: ${activeIncluded[0]!}`
+        : `Not: ${activeExcluded[0]!}`;
     }
     // Both sides in play: show them separately, since "Tags · 4" would hide
     // that three of them are exclusions.
-    if (selectedGenres.length > 0 && excludedGenres.length > 0) {
-      return `Tags · ${selectedGenres.length} −${excludedGenres.length}`;
+    if (activeIncluded.length > 0 && activeExcluded.length > 0) {
+      return `Tags · ${activeIncluded.length} −${activeExcluded.length}`;
     }
-    return selectedGenres.length > 0
-      ? `Tags · ${selectedGenres.length}`
-      : `Not · ${excludedGenres.length}`;
-  }, [selectedGenres, excludedGenres, activeTagCount]);
+    return activeIncluded.length > 0
+      ? `Tags · ${activeIncluded.length}`
+      : `Not · ${activeExcluded.length}`;
+  }, [activeIncluded, activeExcluded, activeTagCount]);
 
   return (
     <>
@@ -815,24 +871,30 @@ export default function CloudLatestPage() {
                   )}
                 </div>
 
-                {activeTagCount > 0 && (
-                  <div className="flex items-center justify-between border-t border-border/60 px-2 py-2">
-                    <span className="text-xs text-muted-foreground">
-                      {selectedGenres.length > 0 && `${selectedGenres.length} included`}
-                      {selectedGenres.length > 0 && excludedGenres.length > 0 && " · "}
-                      {excludedGenres.length > 0 && `${excludedGenres.length} excluded`}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-xs"
-                      onClick={clearGenres}
-                    >
+                <div className="flex flex-wrap items-center gap-1 border-t border-border/60 px-2 py-2">
+                  <span className="mr-auto text-xs text-muted-foreground">
+                    {activeIncluded.length > 0 && `${activeIncluded.length} included`}
+                    {activeIncluded.length > 0 && activeExcluded.length > 0 && " · "}
+                    {activeExcluded.length > 0 && `${activeExcluded.length} excluded`}
+                  </span>
+                  {savedDefaults && !sameAsDefaults && (
+                    <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={restoreDefaults}
+                      title="Go back to your saved default filters">
+                      Use default
+                    </Button>
+                  )}
+                  {!sameAsDefaults && (
+                    <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={saveDefaults}
+                      title="Start every new Browse session with this source and these tags">
+                      {selectedSourceId || selectedGenres.length || excludedGenres.length ? "Save as default" : "Clear default"}
+                    </Button>
+                  )}
+                  {activeTagCount > 0 && (
+                    <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={clearGenres}>
                       Clear all
                     </Button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>,
               document.body,
             )}
@@ -898,7 +960,7 @@ export default function CloudLatestPage() {
           {/* Included first, then excluded. The two are visually distinct — a
               struck-through name behind a minus — because a chip row that only
               listed names would make "Romance" and "not Romance" identical. */}
-          {selectedGenres.map((name) => (
+          {activeIncluded.map((name) => (
             <Badge
               key={`in-${name}`}
               variant="secondary"
@@ -915,7 +977,7 @@ export default function CloudLatestPage() {
               </button>
             </Badge>
           ))}
-          {excludedGenres.map((name) => (
+          {activeExcluded.map((name) => (
             <Badge
               key={`ex-${name}`}
               variant="secondary"
