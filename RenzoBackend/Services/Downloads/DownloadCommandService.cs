@@ -235,6 +235,230 @@ namespace RenzoBackend.Services.Downloads
             }
         }
 
+        /// <summary>
+        /// Records a chapter archive now saved as <paramref name="zipFile"/> in the series
+        /// folder: the chapter row, other sources' copies, renzo.json. False when the
+        /// source row is gone.
+        /// </summary>
+        private async Task<bool> RecordSavedChapterAsync(ChapterDownload ch, string zipFile, int pagesWritten, SettingsDto appSettings, CancellationToken token)
+        {
+            using (var n = await _lock.LockAsync(ch.SeriesId.ToString(), token).ConfigureAwait(false))
+            {
+                SeriesProviderEntity? providerr = await _db.SeriesProviders.FirstOrDefaultAsync(a => a.Id == ch.SeriesProviderId, token).ConfigureAwait(false);
+                // The chapter list is one JSON column, written whole. A copy this
+                // context tracked before the lock would overwrite whatever another
+                // job saved meanwhile (Philia lost its "locked" flags that way).
+                if (providerr != null)
+                    await _db.Entry(providerr).ReloadAsync(token).ConfigureAwait(false);
+                if (providerr == null)
+                {
+                    _logger.LogWarning("Series Provider {ProviderName} no longer exists.", ch.ProviderName);
+                    return false;
+                }
+
+                Models.Chapter? cha = providerr.Chapters.FirstOrDefault(c => c.Number == ch.Chapter.ParsedNumber);
+                bool newRow = cha == null;
+                if (cha == null)
+                {
+                    cha = new Models.Chapter();
+                    providerr.Chapters.Add(cha);
+                    providerr.Chapters = providerr.Chapters.OrderBy(c => c.Number).ToList();
+                }
+
+                cha.PageCount = pagesWritten;
+                cha.IsDeleted = false;
+                // Downloaded = owned: drop the source's lock symbol from the title.
+                cha.Name = ModelExtensions.StripLockSymbol(ch.Chapter.Name);
+                cha.Number = ch.Chapter.ParsedNumber;
+                cha.DownloadDate = DateTime.UtcNow;
+                cha.ProviderUploadDate = ch.ComicUploadDateUTC;
+                // "Found" time — set once, never bumped (re-downloads must not
+                // resurface a chapter in Updates). A brand-new row here means
+                // the scan just discovered it → found now. A pre-existing row
+                // without a found time (registered at series-add, or an old
+                // library chapter) takes its stable publish date when real, so
+                // bulk back-catalogue downloads don't flood the Updates feed.
+                cha.DateFetched ??= !newRow && RenzoBackend.Extensions.ModelExtensions.HasRealUploadDate(ch.ComicUploadDateUTC)
+                    ? ch.ComicUploadDateUTC
+                    : DateTime.UtcNow;
+                cha.Filename = zipFile;
+                cha.ShouldDownload = false;
+                // A successful download proves the chapter is actually reachable
+                // (the site login owns it) — clear the stale lock flag so the
+                // reader stops showing the purchase screen for a file it already
+                // has on disk. IsLocked previously only ever got set to true (by
+                // LockedChapterSupplementService) and nothing ever cleared it, so
+                // purchased/downloaded chapters stayed "Locked" forever.
+                cha.IsLocked = false;
+                cha.GaveUpAt = null;
+                cha.GiveUpCount = 0;
+                cha.DownloadDeleted = false;
+                providerr.ContinueAfterChapter = AdvanceCutoff(providerr);
+                providerr.ChapterCount = providerr.Chapters.Count;
+                _db.Touch(providerr, a => a.Chapters);
+                await _db.SaveChangesAsync(token).ConfigureAwait(false);
+
+                Models.Database.SeriesEntity s = await _db.Series.Include(a => a.Sources).Where(a => a.Id == providerr.SeriesId).FirstAsync(token);
+                List<SeriesProviderEntity> unlocked = UnlockOnOtherSources(s.Sources, providerr.Id, ch.Chapter.ParsedNumber);
+                // It downloaded: no source's scan needs to hold it back any more.
+                foreach (SeriesProviderEntity o in s.Sources.Where(o => o.Id != providerr.Id))
+                {
+                    bool cleared = false;
+                    foreach (Models.Chapter c in o.Chapters.Where(c => c.Number == ch.Chapter.ParsedNumber && c.GaveUpAt != null))
+                    {
+                        c.GaveUpAt = null;
+                        c.GiveUpCount = 0;
+                        cleared = true;
+                    }
+                    if (cleared && !unlocked.Contains(o))
+                        unlocked.Add(o);
+                }
+                if (unlocked.Count > 0)
+                {
+                    foreach (SeriesProviderEntity u in unlocked)
+                        _db.Touch(u, a => a.Chapters);
+                    await _db.SaveChangesAsync(token).ConfigureAwait(false);
+                }
+                if (providerr.IsStorage)
+                {
+                    List<Models.Chapter> chapters = s.Sources.Where(a => !a.IsDisabled && !a.IsUninstalled && !a.IsStorage)
+                        .SelectMany(a => a.Chapters).Where(c => c.Number == ch.Chapter.ParsedNumber && !string.IsNullOrEmpty(c.Filename)).ToList();
+                    if (chapters.Count > 0)
+                    {
+                        //Delete temporary sources chapters if needed, since we have the storage one
+                        foreach (Models.Chapter c in chapters)
+                        {
+                            // Clean up hash cache before removing the filename
+                            if (!string.IsNullOrEmpty(c.Filename))
+                            {
+                                _hashCache.DeleteChapterHash(s.StoragePath, c.Filename);
+                            }
+
+                            string? rfname = appSettings.ResolveChapterFilePath(s.StoragePath, c.Filename);
+                            if (rfname != null && File.Exists(rfname))
+                            {
+                                try
+                                {
+                                    File.Delete(rfname);
+                                }
+                                catch
+                                {
+                                    _logger.LogError("Unable to delete file {rfname}", rfname);
+                                }
+                            }
+                            c.Filename = string.Empty;
+                            c.IsDeleted = true;
+                        }
+                    }
+                    await _db.SaveChangesAsync(token).ConfigureAwait(false);
+                }
+                else
+                {
+                    // A remote (non-permanent) source finished this chapter. Enforce
+                    // "one downloaded file per chapter": if any OTHER source already
+                    // holds it, keep the permanent (storage) copy when present — else
+                    // keep this fresh one — and delete the rest. Prevents duplicate
+                    // downloads from lingering when two sources race the same chapter.
+                    var dupes = s.Sources
+                        .Where(a => !a.IsUninstalled)
+                        .SelectMany(a => a.Chapters.Select(c => (prov: a, chap: c)))
+                        .Where(x => x.chap.Number == ch.Chapter.ParsedNumber
+                            && !x.chap.IsDeleted && !string.IsNullOrEmpty(x.chap.Filename))
+                        .ToList();
+                    if (dupes.Count > 1)
+                    {
+                        // Winner: with priority upgrades enabled for this series' owner
+                        // (per-user, see UserPriorityPrefsExtensions), the per-series
+                        // source Priority decides (0 = top; ties → storage copy, then
+                        // the copy that just finished). Otherwise the long-standing
+                        // rule: a storage source's copy if one exists, else the row we
+                        // just completed on this provider.
+                        bool redownloadEnabled = s.OwnerId != Guid.Empty
+                            && (await _db.Users.FirstOrDefaultAsync(u => u.Id == s.OwnerId, token).ConfigureAwait(false))
+                                ?.GetRedownloadFromHigherPrioritySources() == true;
+                        (SeriesProviderEntity prov, Models.Chapter chap) keep;
+                        if (redownloadEnabled)
+                        {
+                            keep = dupes
+                                .OrderBy(x => x.prov.Priority)
+                                .ThenByDescending(x => x.prov.IsStorage)
+                                .ThenByDescending(x => x.prov.Id == providerr.Id)
+                                .First();
+                        }
+                        else
+                        {
+                            keep = dupes.FirstOrDefault(x => x.prov.IsStorage);
+                            if (keep.prov == null)
+                                keep = dupes.First(x => x.prov.Id == providerr.Id);
+                        }
+
+                        foreach (var (prov, c) in dupes)
+                        {
+                            if (ReferenceEquals(c, keep.chap)) continue;
+                            _hashCache.DeleteChapterHash(s.StoragePath, c.Filename!);
+                            string? rfname = appSettings.ResolveChapterFilePath(s.StoragePath, c.Filename);
+                            if (rfname != null && File.Exists(rfname))
+                            {
+                                try { File.Delete(rfname); }
+                                catch { _logger.LogError("Unable to delete duplicate file {rfname}", rfname); }
+                            }
+                            c.Filename = string.Empty;
+                            c.IsDeleted = true;
+                            _db.Touch(prov, a => a.Chapters);
+                        }
+                        await _db.SaveChangesAsync(token).ConfigureAwait(false);
+                        _logger.LogInformation("Deduplicated chapter {Chapter} of {Series}: kept {Keep}, removed {Count} duplicate copy(ies).",
+                            ch.Chapter.ParsedNumber, s.Title, keep.prov!.Provider, dupes.Count - 1);
+                    }
+                }
+
+                await _stateService.SyncToRenzoJsonAsync(s.Id, token).ConfigureAwait(false);
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Hard-links another user's archive of the same upload (same extension,
+        /// same chapter URL) into this series' folder as <paramref name="zipFile"/>.
+        /// Returns its page count, or null when there is none or the link fails
+        /// (e.g. the two folders are on different disks): then it downloads as usual.
+        /// </summary>
+        private async Task<int?> LinkSharedCopyAsync(ChapterDownload ch, string zipFile, SettingsDto appSettings, CancellationToken token)
+        {
+            string? url = ch.Chapter.RealUrl;
+            if (string.IsNullOrEmpty(url) || !OperatingSystem.IsLinux())
+                return null;
+            var mine = await _db.Series.AsNoTracking().Where(s => s.Id == ch.SeriesId)
+                .Select(s => new { s.OwnerId, s.StoragePath }).FirstOrDefaultAsync(token).ConfigureAwait(false);
+            string? mihonId = await _db.SeriesProviders.AsNoTracking().Where(a => a.Id == ch.SeriesProviderId)
+                .Select(a => a.MihonProviderId).FirstOrDefaultAsync(token).ConfigureAwait(false);
+            if (mine == null || mihonId == null)
+                return null;
+            string? dir = appSettings.ResolveSeriesAbsolutePath(mine.StoragePath);
+            string? dest = dir == null ? null : PathSafety.ContainedPath(dir, zipFile);
+            if (dir == null || dest == null)
+                return null;
+            var others = await _db.SeriesProviders.AsNoTracking()
+                .Where(a => a.MihonProviderId == mihonId && a.SeriesId != ch.SeriesId)
+                .Join(_db.Series.Where(s => s.OwnerId != mine.OwnerId), a => a.SeriesId, s => s.Id, (a, s) => new { a.Chapters, s.StoragePath })
+                .ToListAsync(token).ConfigureAwait(false);
+            foreach (var o in others)
+                foreach (Models.Chapter c in o.Chapters.Where(c => c.Url == url && !c.IsDeleted && !string.IsNullOrEmpty(c.Filename)))
+                {
+                    string? src = appSettings.ResolveChapterFilePath(o.StoragePath, c.Filename);
+                    if (src == null || !File.Exists(src))
+                        continue;
+                    Directory.CreateDirectory(dir);
+                    if (!HardLink.Replace(src, dest))
+                    {
+                        _logger.LogInformation("Could not link {Source} into {Dest}; downloading instead.", src, dest);
+                        return null;
+                    }
+                    return c.PageCount ?? ch.Pages.Count;
+                }
+            return null;
+        }
+
         /// <summary>Set when the chapter was really saved (see DownloadChapterAsync).</summary>
         private sealed class Delivered
         {
@@ -525,6 +749,25 @@ namespace RenzoBackend.Services.Downloads
             string message = $"Downloading ({providerName}) {ch.Title} {chapterName}...";
             reporter.Report(ProgressStatus.Started, 0, message, downloadSummary);
 
+            // Another user already has this very upload (same source, same chapter
+            // URL): hard-link their archive instead of downloading it again. Each
+            // user keeps their own series row, file name and read state, and
+            // deleting either copy leaves the other. Only after this user's own
+            // page list loaded, so a chapter their session can't open isn't handed over.
+            if (await LinkSharedCopyAsync(ch, zipFile, appSettings, token).ConfigureAwait(false) is int linkedPages)
+            {
+                if (!await RecordSavedChapterAsync(ch, zipFile, linkedPages, appSettings, token).ConfigureAwait(false))
+                {
+                    reporter.Report(ProgressStatus.Completed, 100, "", downloadSummary);
+                    return JobResult.Failed;
+                }
+                await _cadenceService.RecalculateCadenceAsync(ch.SeriesId, token).ConfigureAwait(false);
+                reporter.Report(ProgressStatus.Completed, 100, $"Downloading ({providerName}) {ch.Title} {chapterName}completed.", downloadSummary);
+                _logger.LogInformation("Shared chapter {ChapterNumber} of series {SeriesTitle} from {ProviderName}: linked another user's copy, nothing downloaded.",
+                    ch.Chapter.ParsedNumber, ch.Title, ch.ProviderName);
+                return JobResult.Success;
+            }
+
             float step = 100 / (float)(ch.PageCount);
             float acum = 0;
             int pagesWritten = 0;
@@ -779,178 +1022,10 @@ namespace RenzoBackend.Services.Downloads
                     return await RescheduleDownloadAsync(ch, token).ConfigureAwait(false);
                 }
 
-                using (var n = await _lock.LockAsync(ch.SeriesId.ToString(), token).ConfigureAwait(false))
+                if (!await RecordSavedChapterAsync(ch, zipFile, pagesWritten, appSettings, token).ConfigureAwait(false))
                 {
-                    SeriesProviderEntity? providerr = await _db.SeriesProviders.FirstOrDefaultAsync(a => a.Id == ch.SeriesProviderId, token).ConfigureAwait(false);
-                    // The chapter list is one JSON column, written whole. A copy this
-                    // context tracked before the lock would overwrite whatever another
-                    // job saved meanwhile (Philia lost its "locked" flags that way).
-                    if (providerr != null)
-                        await _db.Entry(providerr).ReloadAsync(token).ConfigureAwait(false);
-                    if (providerr == null)
-                    {
-                        _logger.LogWarning("Series Provider {ProviderName} no longer exists.", ch.ProviderName);
-                        reporter.Report(ProgressStatus.Completed, 100, "", downloadSummary);
-                        return JobResult.Failed;
-                    }
-
-                    Models.Chapter? cha = providerr.Chapters.FirstOrDefault(c => c.Number == ch.Chapter.ParsedNumber);
-                    bool newRow = cha == null;
-                    if (cha == null)
-                    {
-                        cha = new Models.Chapter();
-                        providerr.Chapters.Add(cha);
-                        providerr.Chapters = providerr.Chapters.OrderBy(c => c.Number).ToList();
-                    }
-
-                    cha.PageCount = pagesWritten;
-                    cha.IsDeleted = false;
-                    // Downloaded = owned: drop the source's lock symbol from the title.
-                    cha.Name = ModelExtensions.StripLockSymbol(ch.Chapter.Name);
-                    cha.Number = ch.Chapter.ParsedNumber;
-                    cha.DownloadDate = DateTime.UtcNow;
-                    cha.ProviderUploadDate = ch.ComicUploadDateUTC;
-                    // "Found" time — set once, never bumped (re-downloads must not
-                    // resurface a chapter in Updates). A brand-new row here means
-                    // the scan just discovered it → found now. A pre-existing row
-                    // without a found time (registered at series-add, or an old
-                    // library chapter) takes its stable publish date when real, so
-                    // bulk back-catalogue downloads don't flood the Updates feed.
-                    cha.DateFetched ??= !newRow && RenzoBackend.Extensions.ModelExtensions.HasRealUploadDate(ch.ComicUploadDateUTC)
-                        ? ch.ComicUploadDateUTC
-                        : DateTime.UtcNow;
-                    cha.Filename = zipFile;
-                    cha.ShouldDownload = false;
-                    // A successful download proves the chapter is actually reachable
-                    // (the site login owns it) — clear the stale lock flag so the
-                    // reader stops showing the purchase screen for a file it already
-                    // has on disk. IsLocked previously only ever got set to true (by
-                    // LockedChapterSupplementService) and nothing ever cleared it, so
-                    // purchased/downloaded chapters stayed "Locked" forever.
-                    cha.IsLocked = false;
-                    cha.GaveUpAt = null;
-                    cha.GiveUpCount = 0;
-                    cha.DownloadDeleted = false;
-                    providerr.ContinueAfterChapter = AdvanceCutoff(providerr);
-                    providerr.ChapterCount = providerr.Chapters.Count;
-                    _db.Touch(providerr, a => a.Chapters);
-                    await _db.SaveChangesAsync(token).ConfigureAwait(false);
-
-                    Models.Database.SeriesEntity s = await _db.Series.Include(a => a.Sources).Where(a => a.Id == providerr.SeriesId).FirstAsync(token);
-                    List<SeriesProviderEntity> unlocked = UnlockOnOtherSources(s.Sources, providerr.Id, ch.Chapter.ParsedNumber);
-                    // It downloaded: no source's scan needs to hold it back any more.
-                    foreach (SeriesProviderEntity o in s.Sources.Where(o => o.Id != providerr.Id))
-                    {
-                        bool cleared = false;
-                        foreach (Models.Chapter c in o.Chapters.Where(c => c.Number == ch.Chapter.ParsedNumber && c.GaveUpAt != null))
-                        {
-                            c.GaveUpAt = null;
-                            c.GiveUpCount = 0;
-                            cleared = true;
-                        }
-                        if (cleared && !unlocked.Contains(o))
-                            unlocked.Add(o);
-                    }
-                    if (unlocked.Count > 0)
-                    {
-                        foreach (SeriesProviderEntity u in unlocked)
-                            _db.Touch(u, a => a.Chapters);
-                        await _db.SaveChangesAsync(token).ConfigureAwait(false);
-                    }
-                    if (providerr.IsStorage)
-                    {
-                        List<Models.Chapter> chapters = s.Sources.Where(a => !a.IsDisabled && !a.IsUninstalled && !a.IsStorage)
-                            .SelectMany(a => a.Chapters).Where(c => c.Number == ch.Chapter.ParsedNumber && !string.IsNullOrEmpty(c.Filename)).ToList();
-                        if (chapters.Count > 0)
-                        {
-                            //Delete temporary sources chapters if needed, since we have the storage one
-                            foreach (Models.Chapter c in chapters)
-                            {
-                                // Clean up hash cache before removing the filename
-                                if (!string.IsNullOrEmpty(c.Filename))
-                                {
-                                    _hashCache.DeleteChapterHash(s.StoragePath, c.Filename);
-                                }
-
-                                string? rfname = appSettings.ResolveChapterFilePath(s.StoragePath, c.Filename);
-                                if (rfname != null && File.Exists(rfname))
-                                {
-                                    try
-                                    {
-                                        File.Delete(rfname);
-                                    }
-                                    catch
-                                    {
-                                        _logger.LogError("Unable to delete file {rfname}", rfname);
-                                    }
-                                }
-                                c.Filename = string.Empty;
-                                c.IsDeleted = true;
-                            }
-                        }
-                        await _db.SaveChangesAsync(token).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        // A remote (non-permanent) source finished this chapter. Enforce
-                        // "one downloaded file per chapter": if any OTHER source already
-                        // holds it, keep the permanent (storage) copy when present — else
-                        // keep this fresh one — and delete the rest. Prevents duplicate
-                        // downloads from lingering when two sources race the same chapter.
-                        var dupes = s.Sources
-                            .Where(a => !a.IsUninstalled)
-                            .SelectMany(a => a.Chapters.Select(c => (prov: a, chap: c)))
-                            .Where(x => x.chap.Number == ch.Chapter.ParsedNumber
-                                && !x.chap.IsDeleted && !string.IsNullOrEmpty(x.chap.Filename))
-                            .ToList();
-                        if (dupes.Count > 1)
-                        {
-                            // Winner: with priority upgrades enabled for this series' owner
-                            // (per-user, see UserPriorityPrefsExtensions), the per-series
-                            // source Priority decides (0 = top; ties → storage copy, then
-                            // the copy that just finished). Otherwise the long-standing
-                            // rule: a storage source's copy if one exists, else the row we
-                            // just completed on this provider.
-                            bool redownloadEnabled = s.OwnerId != Guid.Empty
-                                && (await _db.Users.FirstOrDefaultAsync(u => u.Id == s.OwnerId, token).ConfigureAwait(false))
-                                    ?.GetRedownloadFromHigherPrioritySources() == true;
-                            (SeriesProviderEntity prov, Models.Chapter chap) keep;
-                            if (redownloadEnabled)
-                            {
-                                keep = dupes
-                                    .OrderBy(x => x.prov.Priority)
-                                    .ThenByDescending(x => x.prov.IsStorage)
-                                    .ThenByDescending(x => x.prov.Id == providerr.Id)
-                                    .First();
-                            }
-                            else
-                            {
-                                keep = dupes.FirstOrDefault(x => x.prov.IsStorage);
-                                if (keep.prov == null)
-                                    keep = dupes.First(x => x.prov.Id == providerr.Id);
-                            }
-
-                            foreach (var (prov, c) in dupes)
-                            {
-                                if (ReferenceEquals(c, keep.chap)) continue;
-                                _hashCache.DeleteChapterHash(s.StoragePath, c.Filename!);
-                                string? rfname = appSettings.ResolveChapterFilePath(s.StoragePath, c.Filename);
-                                if (rfname != null && File.Exists(rfname))
-                                {
-                                    try { File.Delete(rfname); }
-                                    catch { _logger.LogError("Unable to delete duplicate file {rfname}", rfname); }
-                                }
-                                c.Filename = string.Empty;
-                                c.IsDeleted = true;
-                                _db.Touch(prov, a => a.Chapters);
-                            }
-                            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-                            _logger.LogInformation("Deduplicated chapter {Chapter} of {Series}: kept {Keep}, removed {Count} duplicate copy(ies).",
-                                ch.Chapter.ParsedNumber, s.Title, keep.prov!.Provider, dupes.Count - 1);
-                        }
-                    }
-
-                    await _stateService.SyncToRenzoJsonAsync(s.Id, token).ConfigureAwait(false);
+                    reporter.Report(ProgressStatus.Completed, 100, "", downloadSummary);
+                    return JobResult.Failed;
                 }
 
                 // Recalculate release cadence after successful download
