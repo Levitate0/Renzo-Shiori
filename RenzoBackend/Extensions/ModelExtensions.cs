@@ -388,7 +388,9 @@ namespace RenzoBackend.Extensions
                 else
                 {
                     info.LastChangeProvider = new SmallProviderDto();
-                    info.LastChangeUTC = DateTime.MinValue;
+                    // Nothing downloaded yet: when a source was last checked, as the
+                    // per-source time does; never DateTime.MinValue, which showed as "2025y ago".
+                    info.LastChangeUTC = s.Sources.MaxNull(p => p.FetchDate);
                 }
             }
 

@@ -436,7 +436,9 @@ public static class SeriesExtensions
             else
             {
                 info.LastChangeProvider = new SmallProviderDto();
-                info.LastChangeUTC = DateTime.MinValue;
+                // Nothing downloaded yet: no date, not DateTime.MinValue (shown as
+                // "2025y ago"). Null sorts last under "last change" and draws no ring.
+                info.LastChangeUTC = null;
             }
         }
 
