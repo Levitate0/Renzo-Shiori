@@ -427,12 +427,26 @@ namespace RenzoBackend.Services.Helpers
                 pageStr = " " + page.Value.ToString().PadLeft(length, '0');
             }
             title = title.Replace("(", "").Replace(")", "");
-            string fullname = $"[{provider}]{lan} {title}{chapTit} {chapterStr}{pageStr}";
-
-            string safeName = fullname.ReplaceInvalidFilenameAndPathCharacters();
-            safeName = Regex.Replace(safeName, @"\s+", " ").Trim();
+            string Build(string t) => Regex.Replace($"[{provider}]{lan} {t}{chapTit} {chapterStr}{pageStr}".ReplaceInvalidFilenameAndPathCharacters(), @"\s+", " ").Trim();
+            string safeName = Build(title);
+            // Linux caps one name at 255 bytes, and the extension still goes on: a longer
+            // name can't be written at all, so the title is cut until it fits. Names that
+            // already fit are left alone, so existing files keep matching.
+            int over = Encoding.UTF8.GetByteCount(safeName) - MaxStemBytes;
+            if (over > 0)
+            {
+                string cut = title;
+                while (cut.Length > 1 && Encoding.UTF8.GetByteCount(cut) > Math.Max(1, Encoding.UTF8.GetByteCount(title) - over))
+                    cut = cut[..^1];
+                if (char.IsHighSurrogate(cut[^1]))
+                    cut = cut[..^1];
+                safeName = Build(cut.TrimEnd(' ', '.', ',', ':', ';', '-'));
+            }
             return safeName;
         }
+
+        /// <summary>Longest name before the extension: 255 bytes less room for ".cbz"/".jpeg".</summary>
+        internal const int MaxStemBytes = 250;
 
         public static ComicInfo CreateComicInfo(Models.Database.SeriesEntity s, SeriesProviderEntity sp, Chapter chap, int cnt)
         {

@@ -775,7 +775,8 @@ namespace RenzoBackend.Services.Downloads
             // Prefixed with the source row's id: two series with the same title on
             // one source (two users following it) wrote the same temp file, and
             // one recorded a truncated archive as downloaded (review finding 32).
-            string tempZipPath = Path.Combine(_tempFolder, ch.SeriesProviderId.ToString("N") + "-" + zipFile);
+            // Not the archive's own name: that can already be close to the 255-byte limit.
+            string tempZipPath = Path.Combine(_tempFolder, ch.SeriesProviderId.ToString("N") + "-" + ch.Chapter.ParsedNumber.FormatDecimal() + ".cbz");
             bool breaked = false;
             // Why the page that ended the chapter failed, for SourceHealthService.
             Exception? imageFailure = null;

@@ -98,6 +98,19 @@ public class ChapterListTests
     }
 
     [Fact]
+    public void OverlongTitleIsCutToFitOneFileName()
+    {
+        // A real title whose archive name went past Linux's 255 bytes (PathTooLongException).
+        const string title = "A Necromancer Betrayed by His Comrades and Executed Revives 10,000 Heroes Who Had Become Undead, Builds the Most Powerful Kingdom, and Begins His Quest for Revenge.: Heroic Spirits Gather at the Throne of Darkness";
+        string name = ArchiveHelperService.MakeFileNameSafe("MangaFire", "unofficial", title, "en", 4.2m, "The Long Night Before The Battle", 100m, 12, 340);
+        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(name), 200, ArchiveHelperService.MaxStemBytes);
+        Assert.StartsWith("[MangaFire-unofficial][en] A Necromancer Betrayed", name);
+        Assert.EndsWith(" (The Long Night Before The Battle) 4.2 012", name);
+        // A name that already fits is unchanged, so existing files still match.
+        Assert.Equal("[MangaFire][en] Short 1", ArchiveHelperService.MakeFileNameSafe("MangaFire", null, "Short", "en", 1m));
+    }
+
+    [Fact]
     public void A_series_whose_rows_are_all_flagged_still_lists_them()
     {
         // Kurasu Tensei Tan: 12 rows, all flagged deleted and wanted, no files.
