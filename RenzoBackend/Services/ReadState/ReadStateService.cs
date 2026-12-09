@@ -206,10 +206,11 @@ public class ReadStateService
     /// </summary>
     private void PersistStates(string username, string seriesStoragePath, ChapterReadState changed)
     {
-        // No folder: storage isn't up, or the series has moved. Writing would
-        // create a stray renzo.json holding only this chapter (an August one
-        // still sits at the user's library root), away from the real state.
-        if (!_renzoJsonService.SeriesFolderExists(seriesStoragePath))
+        // No folder: storage isn't up, or the series has nothing downloaded yet
+        // (created then, see EnsureSeriesFolder). Writing into an unmounted
+        // library would leave a stray renzo.json holding only this chapter (an
+        // August one still sits at the user's library root), away from the real state.
+        if (!_renzoJsonService.EnsureSeriesFolder(seriesStoragePath))
         {
             _logger.LogWarning("Not saving read state for chapter {Chapter}: the series folder {Path} isn't there.", changed.ChapterNumber, seriesStoragePath);
             _cacheService.Invalidate(username, seriesStoragePath);

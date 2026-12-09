@@ -39,7 +39,33 @@ namespace RenzoBackend.Extensions
                 safeName = "Unknown";
             }
 
-            return safeName;
+            // One folder name is at most 255 bytes on Linux/macOS (255 UTF-16 units on
+            // Windows, never fewer than 255 bytes): a longer title couldn't be created.
+            return safeName.CutToBytes(MaxNameBytes);
+        }
+
+        /// <summary>Longest single file or folder name every supported file system takes.</summary>
+        public const int MaxNameBytes = 255;
+
+        /// <summary>
+        /// Cuts <paramref name="s"/> to at most <paramref name="maxBytes"/> UTF-8 bytes on a
+        /// character boundary, dropping trailing spaces and punctuation. Unchanged when it fits.
+        /// </summary>
+        public static string CutToBytes(this string s, int maxBytes)
+        {
+            if (Encoding.UTF8.GetByteCount(s) <= maxBytes)
+                return s;
+            var e = StringInfo.GetTextElementEnumerator(s);
+            int bytes = 0, end = 0;
+            while (e.MoveNext())
+            {
+                int b = Encoding.UTF8.GetByteCount(e.GetTextElement());
+                if (bytes + b > maxBytes)
+                    break;
+                bytes += b;
+                end = e.ElementIndex + e.GetTextElement().Length;
+            }
+            return s[..end].TrimEnd(' ', '.', ',', ':', ';', '-', '_');
         }
 
         /// <summary>

@@ -1,3 +1,4 @@
+using RenzoBackend.Services.ReadState;
 using RenzoBackend.Extensions;
 using RenzoBackend.Models;
 using RenzoBackend.Models.Database;
@@ -108,6 +109,53 @@ public class ChapterListTests
         Assert.EndsWith(" (The Long Night Before The Battle) 4.2 012", name);
         // A name that already fits is unchanged, so existing files still match.
         Assert.Equal("[MangaFire][en] Short 1", ArchiveHelperService.MakeFileNameSafe("MangaFire", null, "Short", "en", 1m));
+    }
+
+    [Fact]
+    public void LongNamesAlwaysFitOneFileName()
+    {
+        const string necro = "A Necromancer Betrayed by His Comrades and Executed Revives 10,000 Heroes Who Had Become Undead, Builds the Most Powerful Kingdom, and Begins His Quest for Revenge.: Heroic Spirits Gather at the Throne of Darkness";
+        // The source's own spelling fits whole: the name chapter 4.2 was saved under is unchanged.
+        const string sourceTitle = "A Necromancer Betrayed by His Comrades and Executed Revives 10,000 Heroes Who Had Become Undead, Builds the Most powerful Kingdom, and Begins His Quest for Revenge. Heroic Spirits Gather at the Throne of Darkness";
+        Assert.Equal("[MangaFire-unofficial][en] " + sourceTitle + " 4.2", ArchiveHelperService.MakeFileNameSafe("MangaFire", "unofficial", sourceTitle, "en", 4.2m, null, 4.2m));
+        string longChapter = string.Concat(Enumerable.Repeat("Very Long Chapter Name ", 20));
+        string[] titles = [necro, string.Concat(Enumerable.Repeat("転生したら最強の魔王だった件:", 20)), string.Concat(Enumerable.Repeat("A:B ", 200)), "Short"];
+        foreach (string t in titles)
+            foreach (string? ct in new[] { null, longChapter, "Épisode spécial ✨" })
+            {
+                string name = ArchiveHelperService.MakeFileNameSafe("MangaFire", "Some Scanlator", t, "en", 123.5m, ct, 1000m, 7, 120);
+                Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(name), 1, ArchiveHelperService.MaxStemBytes);
+                Assert.EndsWith(" 123.5 007", name);   // the chapter number is never cut
+                Assert.StartsWith("[MangaFire-Some Scanlator][en] ", name);
+            }
+        // Folder names: unchanged when they fit, at most 255 bytes otherwise, never a split character.
+        Assert.Equal("Short", "Short".MakeFolderNameSafe());
+        foreach (string t in titles)
+        {
+            string folder = t.MakeFolderNameSafe();
+            Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(folder), 1, 255);
+            Assert.DoesNotContain('\uFFFD', System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(folder)));
+        }
+    }
+
+    [Fact]
+    public void ReadStateFolderIsCreatedOnlyInAMountedLibrary()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "rs-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            // Empty mount point: storage isn't up, nothing is created.
+            Assert.Null(RenzoJsonService.CreateInMountedLibrary(root, "Manga/New Series"));
+            Assert.False(Directory.Exists(Path.Combine(root, "Manga")));
+            Directory.CreateDirectory(Path.Combine(root, "Manga", "Other"));
+            Assert.Equal(Path.Combine(root, "Manga", "New Series"), RenzoJsonService.CreateInMountedLibrary(root, "Manga/New Series"));
+            Assert.True(Directory.Exists(Path.Combine(root, "Manga", "New Series")));
+            // Never outside the library.
+            Assert.Null(RenzoJsonService.CreateInMountedLibrary(root, "../escape"));
+            Assert.Null(RenzoJsonService.CreateInMountedLibrary(Path.Combine(root, "missing"), "X"));
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     [Fact]

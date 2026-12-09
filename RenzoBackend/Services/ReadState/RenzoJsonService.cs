@@ -134,6 +134,45 @@ public class RenzoJsonService
         ResolveRenzoJsonPath(seriesFolderOrStoragePath) is { } p && Directory.Exists(System.IO.Path.GetDirectoryName(p));
 
     /// <summary>
+    /// <see cref="SeriesFolderExists"/>, but a series with nothing downloaded yet has
+    /// no folder, and its read state would be refused for good. So the folder is
+    /// created when the library itself is clearly there: a storage path inside the
+    /// configured library, whose root already holds something. An unmounted library
+    /// (an empty mount point, or no root at all) still refuses, as before.
+    /// </summary>
+    public bool EnsureSeriesFolder(string storagePath)
+    {
+        if (SeriesFolderExists(storagePath))
+            return true;
+        if (System.IO.Path.IsPathRooted(storagePath))
+            return false;
+        string? folder = CreateInMountedLibrary(_settingsService.DirectSettings?.StorageFolder, storagePath);
+        if (folder == null)
+            return false;
+        _logger.LogInformation("Created {Folder} to keep read state for a series with nothing downloaded yet.", folder);
+        return true;
+    }
+
+    /// <summary>Creates root/storagePath when it stays inside root and root holds something; else null.</summary>
+    internal static string? CreateInMountedLibrary(string? root, string storagePath)
+    {
+        if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(storagePath) || System.IO.Path.IsPathRooted(storagePath))
+            return null;
+        string? folder = Extensions.PathSafety.ContainedPath(root, storagePath);
+        try
+        {
+            if (folder == null || !Directory.Exists(root) || !Directory.EnumerateFileSystemEntries(root).Any())
+                return null;
+            Directory.CreateDirectory(folder);
+            return folder;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Loads renzo.json for a series folder WITHOUT locking.
     /// For read-only use (cache warmup, etc.). For read-modify-write, use ModifyAsync/Modify.
     /// Accepts either an absolute folder path or a partial storage path.

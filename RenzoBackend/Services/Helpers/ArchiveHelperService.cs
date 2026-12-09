@@ -427,26 +427,35 @@ namespace RenzoBackend.Services.Helpers
                 pageStr = " " + page.Value.ToString().PadLeft(length, '0');
             }
             title = title.Replace("(", "").Replace(")", "");
-            string Build(string t) => Regex.Replace($"[{provider}]{lan} {t}{chapTit} {chapterStr}{pageStr}".ReplaceInvalidFilenameAndPathCharacters(), @"\s+", " ").Trim();
-            string safeName = Build(title);
-            // Linux caps one name at 255 bytes, and the extension still goes on: a longer
-            // name can't be written at all, so the title is cut until it fits. Names that
-            // already fit are left alone, so existing files keep matching.
-            int over = Encoding.UTF8.GetByteCount(safeName) - MaxStemBytes;
-            if (over > 0)
+            string Build(string t, string ct) => Regex.Replace($"[{provider}]{lan} {t}{ct} {chapterStr}{pageStr}".ReplaceInvalidFilenameAndPathCharacters(), @"\s+", " ").Trim();
+            string safeName = Build(title, chapTit);
+            // One name is capped at 255 bytes and the extension still goes on, so a name
+            // that can't fit is shortened: the series title first (down to MinTitleBytes),
+            // then the chapter title. Names that already fit are left alone, so existing
+            // files keep matching.
+            // Invalid characters become 2-byte look-alikes (":" -> "։"), so the cut is
+            // checked against the built name and repeated until it fits.
+            int titleBytes = Encoding.UTF8.GetByteCount(title);
+            int chapBytes = chapTit.Length > 0 ? Encoding.UTF8.GetByteCount(chapTit[2..^1]) : 0;
+            for (int over = Encoding.UTF8.GetByteCount(safeName) - MaxStemBytes; over > 0; over = Encoding.UTF8.GetByteCount(safeName) - MaxStemBytes)
             {
-                string cut = title;
-                while (cut.Length > 1 && Encoding.UTF8.GetByteCount(cut) > Math.Max(1, Encoding.UTF8.GetByteCount(title) - over))
-                    cut = cut[..^1];
-                if (char.IsHighSurrogate(cut[^1]))
-                    cut = cut[..^1];
-                safeName = Build(cut.TrimEnd(' ', '.', ',', ':', ';', '-'));
+                if (titleBytes > MinTitleBytes)
+                    titleBytes = Math.Max(MinTitleBytes, titleBytes - over);
+                else if (chapBytes > 0)
+                    chapBytes = Math.Max(0, chapBytes - over);
+                else
+                    break; // only a huge source/scanlator tag is left; never cut the chapter number
+                string ct = chapBytes > 0 ? " (" + chapTit[2..^1].CutToBytes(chapBytes) + ")" : "";
+                safeName = Build(title.CutToBytes(titleBytes), ct == " ()" ? "" : ct);
             }
             return safeName;
         }
 
         /// <summary>Longest name before the extension: 255 bytes less room for ".cbz"/".jpeg".</summary>
         internal const int MaxStemBytes = 250;
+
+        /// <summary>How much of the series title a shortened name keeps before the chapter title is cut.</summary>
+        private const int MinTitleBytes = 60;
 
         public static ComicInfo CreateComicInfo(Models.Database.SeriesEntity s, SeriesProviderEntity sp, Chapter chap, int cnt)
         {
