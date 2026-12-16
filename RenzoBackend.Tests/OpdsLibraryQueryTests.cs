@@ -96,6 +96,24 @@ public class OpdsLibraryQueryTests : IDisposable
     }
 
     [Fact]
+    public async Task Browse_status_filter_translates_over_raw_sql()
+    {
+        using (var db = new AppDbContext(_options))
+        {
+            int n = 0;
+            foreach (var st in new[] { RenzoBackend.Models.Enums.SeriesStatus.ONGOING, RenzoBackend.Models.Enums.SeriesStatus.CANCELLED, RenzoBackend.Models.Enums.SeriesStatus.COMPLETED })
+                db.LatestSeries.Add(new LatestSerieEntity { MihonId = $"s{n}", MihonProviderId = "a", Title = $"Solo {st}", Status = st, FetchDate = DateTime.UtcNow.AddMinutes(n++) });
+            await db.SaveChangesAsync();
+        }
+        using var read = new AppDbContext(_options);
+        // Same shape as SeriesQueryService.GetLatestAsync: a Where over a FromSql query.
+        List<RenzoBackend.Models.Enums.SeriesStatus> hidden = [RenzoBackend.Models.Enums.SeriesStatus.CANCELLED, RenzoBackend.Models.Enums.SeriesStatus.COMPLETED];
+        var left = await RenzoBackend.Services.Series.SeriesQueryService.KeywordCatalogQuery(read, "solo", null)
+            .Where(a => !hidden.Contains(a.Status)).Select(a => a.Status).ToListAsync();
+        Assert.Equal([RenzoBackend.Models.Enums.SeriesStatus.ONGOING], left);
+    }
+
+    [Fact]
     public void Feed_text_drops_xml_illegal_control_characters()
     {
         Assert.Equal("A&amp;B\tC 😀", OpdsFeedService.EscapeXml("A&\u0001B\tC\u000B 😀"));

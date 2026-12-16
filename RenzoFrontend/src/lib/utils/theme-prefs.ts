@@ -26,6 +26,8 @@ export interface BrowseDefaults {
   sourceId: string | null;
   genres: string[];
   excludeGenres: string[];
+  /** SeriesStatus values hidden from Browse (absent in defaults saved before 2026-12-15). */
+  excludeStatuses?: number[];
 }
 
 export function parseThemePrefs(json?: string | null): ThemePrefs {

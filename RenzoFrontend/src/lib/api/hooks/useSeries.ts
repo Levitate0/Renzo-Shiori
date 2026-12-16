@@ -86,6 +86,9 @@ export const useSetProviderMatch = () => {
   });
 };
 
+/** Cache-key fragment for a hidden-status list (order-insensitive). Shared with Browse's idle refresh. */
+export const statusKey = (s?: number[]) => [...(s ?? [])].sort((a, b) => a - b).join(",");
+
 /**
  * Hook to get latest series from cloud providers
  * @param start Starting index for pagination
@@ -94,6 +97,7 @@ export const useSetProviderMatch = () => {
  * @param keyword Optional keyword filter
  * @param genres Optional tag/genre filter; a row must carry every supplied tag (AND semantics)
  * @param excludeGenres Optional negative tag filter; a row carrying ANY of these is dropped
+ * @param excludeStatuses Optional SeriesStatus values to hide
  * @param enabled Whether the query should be enabled
  */
 export const useLatest = (
@@ -103,6 +107,7 @@ export const useLatest = (
   keyword?: string,
   genres?: string[],
   excludeGenres?: string[],
+  excludeStatuses?: number[],
   enabled = true
 ) => {
   // Normalize each half of the tag filter into a stable cache-key fragment so
@@ -119,8 +124,8 @@ export const useLatest = (
   const excludeGenreKey = normalizeKey(excludeGenres);
 
   return useQuery<LatestSeriesInfo[]>({
-    queryKey: ['series', 'latest', start, count, sourceId, keyword, genreKey, excludeGenreKey],
-    queryFn: () => seriesService.getLatest(start, count, sourceId, keyword, genres, excludeGenres),
+    queryKey: ['series', 'latest', start, count, sourceId, keyword, genreKey, excludeGenreKey, statusKey(excludeStatuses)],
+    queryFn: () => seriesService.getLatest(start, count, sourceId, keyword, genres, excludeGenres, excludeStatuses),
     enabled,
     staleTime: 2 * 60 * 1000, // 2 minutes - latest content changes frequently
     refetchInterval: 5 * 60 * 1000, // Auto-refetch every 5 minutes for fresh content

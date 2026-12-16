@@ -584,7 +584,7 @@ public class McpToolService
         string? sourceId = args.TryGetProperty("sourceId", out var srcEl) ? srcEl.GetString() : null;
         string? keyword = args.TryGetProperty("keyword", out var kwEl) ? kwEl.GetString() : null;
 
-        var latest = await _seriesQuery.GetLatestAsync(RenzoBackend.Extensions.PageLimits.ClampStart(start), RenzoBackend.Extensions.PageLimits.ClampCount(count, RenzoBackend.Extensions.PageLimits.Latest), sourceId, keyword, null, null, user.Id, user.Level == UserLevel.Owner, token);
+        var latest = await _seriesQuery.GetLatestAsync(RenzoBackend.Extensions.PageLimits.ClampStart(start), RenzoBackend.Extensions.PageLimits.ClampCount(count, RenzoBackend.Extensions.PageLimits.Latest), sourceId, keyword, null, null, null, user.Id, user.Level == UserLevel.Owner, token);
         return new { success = true, count = latest.Count, data = latest };
     }
 

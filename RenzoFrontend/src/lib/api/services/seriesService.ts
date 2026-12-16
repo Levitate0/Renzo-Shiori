@@ -71,7 +71,7 @@ export const seriesService = {
    * @param keyword Optional keyword filter
    * @param genres Optional tag/genre filter; a row must carry every supplied tag (AND semantics)
    */
-  async getLatest(start: number, count: number, sourceId?: string, keyword?: string, genres?: string[], excludeGenres?: string[]): Promise<LatestSeriesInfo[]> {
+  async getLatest(start: number, count: number, sourceId?: string, keyword?: string, genres?: string[], excludeGenres?: string[], excludeStatuses?: number[]): Promise<LatestSeriesInfo[]> {
     const params = new URLSearchParams({
       start: start.toString(),
       count: count.toString(),
@@ -105,6 +105,8 @@ export const seriesService = {
         }
       }
     }
+
+    for (const s of excludeStatuses ?? []) params.append('excludeStatus', String(s));
 
     return apiClient.get<LatestSeriesInfo[]>(`/api/serie/latest?${params.toString()}`);
   },

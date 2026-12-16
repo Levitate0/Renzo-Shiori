@@ -4,7 +4,16 @@ import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
 import { getResponsiveCardDefault } from "@/lib/utils/responsive-card-default";
-import { Globe, Tag, X, Check, Minus, Search, Compass, Plus, Eye, EyeOff } from "lucide-react";
+import { Globe, Tag, X, Check, Minus, Search, Compass, Plus, Eye, EyeOff, ListFilter } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuCheckboxItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu";
 import {
   Select,
   SelectTrigger,
@@ -19,11 +28,12 @@ import ReactCountryFlag from "react-country-flag";
 import { getCountryCodeForLanguage } from "@/lib/utils/language-country-mapping";
 import { useSearch } from "@/contexts/search-context";
 import { RibbonSlot } from "@/components/comp/layout/ribbon";
-import { useSearchSources, useLatest, useLatestGenres } from "@/lib/api/hooks/useSeries";
+import { useSearchSources, useLatest, useLatestGenres, statusKey } from "@/lib/api/hooks/useSeries";
 import { seriesService } from "@/lib/api/services/seriesService";
 import { useQueryClient } from '@tanstack/react-query';
 import { CloudLatestGrid } from "@/components/comp/series/cloud-latest-grid";
-import { InLibraryStatus, type LatestSeriesInfo, type LatestGenre } from "@/lib/api/types";
+import { InLibraryStatus, SeriesStatus, type LatestSeriesInfo, type LatestGenre } from "@/lib/api/types";
+import { getStatusDisplay } from "@/lib/utils/series-status";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { isAdultItem, isAdultTag, useHideAdult } from "@/lib/utils/adult-filter";
 import {
@@ -82,6 +92,7 @@ const SESSION_KEYS = {
   search: "ren_cloud_search",
   genres: "ren_cloud_genres",
   excludeGenres: "ren_cloud_exclude_genres",
+  hiddenStatuses: "ren_cloud_hidden_statuses",
   // Set once the account's saved default filters were applied this session.
   defaultsApplied: "ren_cloud_defaults_applied",
 };
@@ -103,6 +114,27 @@ function getSessionGenres(key: string = SESSION_KEYS.genres): string[] {
       return parsed.filter((v): v is string => typeof v === "string");
     }
     return [];
+  } catch {
+    return [];
+  }
+}
+
+// Statuses offered in the Browse status filter (Disabled is library-only).
+const BROWSE_STATUSES = [
+  SeriesStatus.ONGOING,
+  SeriesStatus.COMPLETED,
+  SeriesStatus.PUBLISHING_FINISHED,
+  SeriesStatus.ON_HIATUS,
+  SeriesStatus.CANCELLED,
+  SeriesStatus.LICENSED,
+  SeriesStatus.UNKNOWN,
+];
+
+function getSessionStatuses(): number[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed: unknown = JSON.parse(sessionStorage.getItem(SESSION_KEYS.hiddenStatuses) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((v): v is number => Number.isInteger(v)) : [];
   } catch {
     return [];
   }
@@ -137,6 +169,8 @@ export default function CloudLatestPage() {
   const [excludedGenres, setExcludedGenresState] = useState<string[]>(
     getSessionGenres(SESSION_KEYS.excludeGenres)
   );
+  // Publication statuses hidden from the results (e.g. Cancelled, Completed).
+  const [hiddenStatuses, setHiddenStatusesState] = useState<number[]>(getSessionStatuses());
   const [items, setItems] = useState<LatestSeriesInfo[]>([]);
   // The spotlight pool is derived from the FIRST page of results only — it
   // must not change as the user scrolls and more pages arrive. We snapshot
@@ -238,6 +272,17 @@ export default function CloudLatestPage() {
     [selectedGenres, excludedGenres, setSelectedGenres, setExcludedGenres]
   );
 
+  const setHiddenStatuses = useCallback((next: number[]) => {
+    setHiddenStatusesState(next);
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem(SESSION_KEYS.hiddenStatuses, JSON.stringify(next));
+    }
+  }, []);
+  const toggleStatus = (s: number) =>
+    setHiddenStatuses(hiddenStatuses.includes(s) ? hiddenStatuses.filter((x) => x !== s) : [...hiddenStatuses, s]);
+  const statusesArg = hiddenStatuses.length > 0 ? hiddenStatuses : undefined;
+  const hiddenStatusSignature = statusKey(hiddenStatuses);
+
   const clearGenres = useCallback(() => {
     setSelectedGenres([]);
     setExcludedGenres([]);
@@ -270,34 +315,37 @@ export default function CloudLatestPage() {
     setSelectedSourceId(savedDefaults.sourceId);
     setSelectedGenres(savedDefaults.genres);
     setExcludedGenres(savedDefaults.excludeGenres);
+    setHiddenStatuses(savedDefaults.excludeStatuses ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per session, when the account is known
   }, [isAuthLoading, user]);
 
   const sameAsDefaults =
     (savedDefaults?.sourceId ?? null) === selectedSourceId &&
     buildGenreKey(savedDefaults?.genres ?? []).join("|") === buildGenreKey(selectedGenres).join("|") &&
-    buildGenreKey(savedDefaults?.excludeGenres ?? []).join("|") === buildGenreKey(excludedGenres).join("|");
+    buildGenreKey(savedDefaults?.excludeGenres ?? []).join("|") === buildGenreKey(excludedGenres).join("|") &&
+    statusKey(savedDefaults?.excludeStatuses) === hiddenStatusSignature;
 
   const saveDefaults = useCallback(async () => {
     try {
-      await saveBrowseDefaults({ sourceId: selectedSourceId, genres: selectedGenres, excludeGenres: excludedGenres });
+      await saveBrowseDefaults({ sourceId: selectedSourceId, genres: selectedGenres, excludeGenres: excludedGenres, excludeStatuses: hiddenStatuses });
       await refreshAuth();
       toast.success(
-        selectedSourceId || selectedGenres.length || excludedGenres.length
+        selectedSourceId || selectedGenres.length || excludedGenres.length || hiddenStatuses.length
           ? "Saved as your default Browse filters"
           : "Default Browse filters cleared",
       );
     } catch {
       toast.error("Could not save the default filters");
     }
-  }, [selectedSourceId, selectedGenres, excludedGenres, refreshAuth]);
+  }, [selectedSourceId, selectedGenres, excludedGenres, hiddenStatuses, refreshAuth]);
 
   const restoreDefaults = useCallback(() => {
     setSelectedSourceId(savedDefaults?.sourceId ?? null);
     setSelectedGenres(savedDefaults?.genres ?? []);
     setExcludedGenres(savedDefaults?.excludeGenres ?? []);
+    setHiddenStatuses(savedDefaults?.excludeStatuses ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setSelectedSourceId is a plain wrapper
-  }, [savedDefaults, setSelectedGenres, setExcludedGenres]);
+  }, [savedDefaults, setSelectedGenres, setExcludedGenres, setHiddenStatuses]);
   const { data: sources } = useSearchSources();
   const { data: genresData, isLoading: isGenresLoading } = useLatestGenres();
 
@@ -344,7 +392,7 @@ export default function CloudLatestPage() {
     setFirstPageItems([]);
     setCurrentPage(0);
     setHasMore(true);
-  }, [debouncedSearchTerm, selectedSourceId, selectedGenresSignature]);
+  }, [debouncedSearchTerm, selectedSourceId, selectedGenresSignature, hiddenStatusSignature]);
 
   // Calculate dynamic items per page based on debounced card size for API calls
   const debouncedItemsPerPage = useMemo(() => {
@@ -371,6 +419,7 @@ export default function CloudLatestPage() {
     debouncedSearchTerm ?? undefined,
     genresArg,
     excludeGenresArg,
+    statusesArg,
     true
   );
 
@@ -427,7 +476,8 @@ export default function CloudLatestPage() {
           selectedSourceId ?? undefined,
           debouncedSearchTerm ?? undefined,
           refreshGenres,
-          refreshExcludes
+          refreshExcludes,
+          statusesArg
         );
 
         // Compare with previous data using memo-like logic
@@ -443,7 +493,7 @@ export default function CloudLatestPage() {
           const genreKey = buildGenreKey(selectedGenres);
           const excludeGenreKey = buildGenreKey(excludedGenres);
           queryClient.setQueryData(
-            ['series', 'latest', 0, debouncedItemsPerPage, selectedSourceId ?? undefined, debouncedSearchTerm ?? undefined, genreKey, excludeGenreKey],
+            ['series', 'latest', 0, debouncedItemsPerPage, selectedSourceId ?? undefined, debouncedSearchTerm ?? undefined, genreKey, excludeGenreKey, hiddenStatusSignature],
             freshLatestData
           );
 
@@ -462,7 +512,7 @@ export default function CloudLatestPage() {
     }, 60000); // Check every 60 seconds
 
     return () => clearInterval(interval);
-  }, [selectedSourceId, debouncedSearchTerm, debouncedItemsPerPage, selectedGenres, excludedGenres, queryClient]);
+  }, [selectedSourceId, debouncedSearchTerm, debouncedItemsPerPage, selectedGenres, excludedGenres, statusesArg, hiddenStatusSignature, queryClient]);
 
   // Store latest data for comparison on each update
   useEffect(() => {
@@ -761,6 +811,50 @@ export default function CloudLatestPage() {
             <span className="sm:hidden">18+</span>
           </Button>
 
+          {/* Status filter — untick a status to hide it (e.g. Cancelled, Completed). */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0 gap-1.5 bg-card px-2.5 font-normal text-xs sm:text-sm"
+                title="Filter by status"
+              >
+                <ListFilter className="h-4 w-4 opacity-70" />
+                <span className="hidden sm:inline">Status</span>
+                {hiddenStatuses.length > 0 && (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-semibold leading-none text-primary-foreground">
+                    −{hiddenStatuses.length}
+                  </span>
+                )}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-52">
+              <DropdownMenuLabel className="text-xs text-muted-foreground">Show statuses</DropdownMenuLabel>
+              {BROWSE_STATUSES.map((st) => {
+                const d = getStatusDisplay(st);
+                return (
+                  <DropdownMenuCheckboxItem
+                    key={st}
+                    checked={!hiddenStatuses.includes(st)}
+                    onCheckedChange={() => toggleStatus(st)}
+                    onSelect={(e) => e.preventDefault()}
+                  >
+                    <span className={`mr-2 inline-block h-2 w-2 rounded-full ${d.color}`} />
+                    {d.text}
+                  </DropdownMenuCheckboxItem>
+                );
+              })}
+              {hiddenStatuses.length > 0 && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => setHiddenStatuses([])}>Show all</DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
           {/* Tag popover — anchored to the trigger button; opens below the ribbon. */}
           <div className="relative shrink-0">
             <Button
@@ -885,8 +979,8 @@ export default function CloudLatestPage() {
                   )}
                   {!sameAsDefaults && (
                     <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={saveDefaults}
-                      title="Start every new Browse session with this source and these tags">
-                      {selectedSourceId || selectedGenres.length || excludedGenres.length ? "Save as default" : "Clear default"}
+                      title="Start every new Browse session with this source, these tags and these statuses">
+                      {selectedSourceId || selectedGenres.length || excludedGenres.length || hiddenStatuses.length ? "Save as default" : "Clear default"}
                     </Button>
                   )}
                   {activeTagCount > 0 && (

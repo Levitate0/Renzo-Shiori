@@ -426,27 +426,29 @@ namespace RenzoBackend.Services.Series
         /// <param name="genres">Optional tag/genre filter; a row must carry every supplied tag (AND semantics)</param>
         /// <param name="excludeGenres">Optional negative tag filter; a row carrying ANY of these is dropped. Applied
         /// independently of <paramref name="genres"/>, so excluding alone is a valid filter.</param>
+        /// <param name="excludeStatuses">Optional publication statuses to hide (e.g. Cancelled, Completed).</param>
         /// <param name="requesterId">The requesting user's id — the "in library" badge reflects only their own series.</param>
         /// <param name="allowAll">True for an Owner-level requester viewing every library (in-library badge then matches any owner).</param>
         /// <param name="token">Cancellation token</param>
         /// <returns>List of latest series information</returns>
         public async Task<List<LatestSeriesDto>> GetLatestAsync(int start, int count, string? mihonProviderId,
             string? keyword, IReadOnlyList<string>? genres, IReadOnlyList<string>? excludeGenres,
-            Guid requesterId, bool allowAll, CancellationToken token = default)
+            IReadOnlyList<SeriesStatus>? excludeStatuses, Guid requesterId, bool allowAll, CancellationToken token = default)
         {
+            List<SeriesStatus>? hiddenStatuses = excludeStatuses is { Count: > 0 } ? excludeStatuses.Distinct().ToList() : null;
             // Keyword searches go to the full-catalog path: the cached feed only
             // contains series that appeared in a source's latest/popular listing,
             // so a plain LIKE over it misses everything older — instead we merge
             // the cached rows with a live search across the sources themselves.
             if (!string.IsNullOrWhiteSpace(keyword))
-                return await GetKeywordCatalogPageAsync(start, count, mihonProviderId, keyword, genres, excludeGenres, requesterId, allowAll, token).ConfigureAwait(false);
+                return await GetKeywordCatalogPageAsync(start, count, mihonProviderId, keyword, genres, excludeGenres, hiddenStatuses, requesterId, allowAll, token).ConfigureAwait(false);
 
             // Single-source browse (no keyword): the cache for a given source only
             // holds whatever its last scheduled latest/popular job pulled — often a
             // page or two — so a freshly added or thin source shows almost nothing.
             // Merge the cache with a live multi-page catalog fetch of that source.
             if (!string.IsNullOrEmpty(mihonProviderId))
-                return await GetSourceCatalogPageAsync(start, count, mihonProviderId, genres, excludeGenres, requesterId, allowAll, token).ConfigureAwait(false);
+                return await GetSourceCatalogPageAsync(start, count, mihonProviderId, genres, excludeGenres, hiddenStatuses, requesterId, allowAll, token).ConfigureAwait(false);
 
             // All-sources, no keyword: serve the aggregate cache immediately, and
             // (on the first page only) kick off a background sweep that pulls every
@@ -488,6 +490,8 @@ namespace RenzoBackend.Services.Series
                 series = series.Where(a => a.MihonProviderId == mihonProviderId);
             if (enabledForBrowse != null)
                 series = series.Where(a => a.MihonProviderId != null && enabledForBrowse.Contains(a.MihonProviderId));
+            if (hiddenStatuses != null)
+                series = series.Where(a => !hiddenStatuses.Contains(a.Status));
 
             series = series.OrderByDescending(a => a.FetchDate);
             if (start > 0)
@@ -695,7 +699,7 @@ namespace RenzoBackend.Services.Series
 
         private async Task<List<LatestSeriesDto>> GetKeywordCatalogPageAsync(int start, int count,
             string? mihonProviderId, string keyword, IReadOnlyList<string>? genres, IReadOnlyList<string>? excludeGenres,
-            Guid requesterId, bool allowAll, CancellationToken token)
+            List<SeriesStatus>? hiddenStatuses, Guid requesterId, bool allowAll, CancellationToken token)
         {
             keyword = keyword.Trim();
 
@@ -736,6 +740,8 @@ namespace RenzoBackend.Services.Series
             List<string>? unwantedGenres = NormalizeGenres(excludeGenres);
             if (wantedGenres != null || unwantedGenres != null)
                 merged = merged.Where(row => MatchesTagFilter(row.Genre, wantedGenres, unwantedGenres)).ToList();
+            if (hiddenStatuses != null)
+                merged = merged.Where(row => !hiddenStatuses.Contains(row.Status)).ToList();
 
             // Order by fuzzy relevance to the keyword, freshest first on ties.
             if (merged.Count > 0)
@@ -831,7 +837,7 @@ namespace RenzoBackend.Services.Series
         /// </summary>
         private async Task<List<LatestSeriesDto>> GetSourceCatalogPageAsync(int start, int count,
             string mihonProviderId, IReadOnlyList<string>? genres, IReadOnlyList<string>? excludeGenres,
-            Guid requesterId, bool allowAll, CancellationToken token)
+            List<SeriesStatus>? hiddenStatuses, Guid requesterId, bool allowAll, CancellationToken token)
         {
             // Cached rows for this source. Without a tag filter we take the newest
             // LiveCatalogMaxRows and merge the live catalogue on top. WITH one, that
@@ -845,6 +851,8 @@ namespace RenzoBackend.Services.Series
                 ? ApplyGenreFilterSql(sourceGenres, sourceExcludes)
                 : _db.LatestSeries;
 
+            if (hiddenStatuses != null)
+                cached = cached.Where(a => !hiddenStatuses.Contains(a.Status));
             List<LatestSeriesDto> merged = (await cached
                     .Where(a => a.MihonProviderId == mihonProviderId)
                     .OrderByDescending(a => a.FetchDate)
@@ -892,6 +900,8 @@ namespace RenzoBackend.Services.Series
             // LIVE rows merged in above, which never went through SQL.
             if (sourceGenres != null || sourceExcludes != null)
                 merged = merged.Where(row => MatchesTagFilter(row.Genre, sourceGenres, sourceExcludes)).ToList();
+            if (hiddenStatuses != null)
+                merged = merged.Where(row => !hiddenStatuses.Contains(row.Status)).ToList();
 
             // Recently-updated first (real FetchDate from update jobs), then the
             // broader catalogue (seeded a year back in listing order) below.
