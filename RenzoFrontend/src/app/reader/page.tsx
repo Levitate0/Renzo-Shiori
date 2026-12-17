@@ -447,6 +447,16 @@ function ReaderInner() {
   // amount of scrolling could recover it.
   const appendStoppedRef = useRef(false);
   const prependLockRef = useRef(false);
+  // Bumped whenever a fresh strip loads. An append/prepend still in flight from
+  // the previous strip must not land in the new one: a late "chapter above"
+  // used to be stacked on top of the chapter just opened, and the reader then
+  // started inside it (and could keep walking backwards from there).
+  const stripGenRef = useRef(0);
+  // Last time the reader actually moved the strip (wheel, touch, key, pointer).
+  // Pulling the previous chapter needs that: pages settling to their real
+  // height while a chapter loads also move the strip up, and on its own that
+  // used to load the chapter above one nobody had scrolled back into.
+  const userScrollAtRef = useRef(-Infinity);
   const prependStoppedRef = useRef(false);
   // Transient-failure backoff: consecutive failures, and the time before which
   // no retry is attempted. Cleared on the first success.
@@ -598,6 +608,15 @@ function ReaderInner() {
       setStreaming(false);
       setStreamLocked(false);
       setDetectedMode(null);
+      stripGenRef.current += 1;
+      // The new strip starts at the top. Measured against the OLD chapter's
+      // scroll position, that jump read as the reader scrolling up and pulled
+      // the chapter just finished in above the one being opened.
+      lastScrollTopRef.current = 0;
+      appendLockRef.current = false;
+      prependLockRef.current = false;
+      setAppending(false);
+      setPrepending(false);
       setAppended([]);
       setPrepended([]);
       setPrimaryHidden(false);
@@ -1377,6 +1396,7 @@ function ReaderInner() {
         appendRetryAtRef.current = Date.now() + APPEND_BACKOFF_MS * appendFailuresRef.current;
       }
     };
+    const gen = stripGenRef.current;
     (async () => {
       try {
         let attempt: Attempt<Segment | null> = { timedOut: false, value: null };
@@ -1390,6 +1410,7 @@ function ReaderInner() {
           const nx = idx >= 0 ? readableChapters[idx + 1] : undefined;
           if (nx?.number != null) { hasCandidate = true; attempt = await withTimeout(buildLibrarySeg(nx.number), APPEND_TIMEOUT_MS); }
         }
+        if (gen !== stripGenRef.current) return; // a newer strip replaced this one
         // A timeout is "not yet", not "never" — back off and let a later scroll
         // retry, rather than killing infinite scroll for the whole session.
         if (attempt.timedOut) failed();
@@ -1408,11 +1429,13 @@ function ReaderInner() {
         // no candidate at all is the genuine end of the line.
         else if (hasCandidate) failed();
         else appendStoppedRef.current = true;
-      } catch { failed(); }
+      } catch { if (gen === stripGenRef.current) failed(); }
       finally {
-        lastAppendAtRef.current = Date.now();
-        appendLockRef.current = false;
-        setAppending(false);
+        if (gen === stripGenRef.current) {
+          lastAppendAtRef.current = Date.now();
+          appendLockRef.current = false;
+          setAppending(false);
+        }
       }
     })();
   }, [settings.infiniteScroll, isContinuous, segments, chapterExistsFrom, isPreview, previewOrder, readableChapters, buildPreviewSeg, buildLibrarySeg, nextStreamsAfter]);
@@ -1429,6 +1452,7 @@ function ReaderInner() {
     if (!scroller) return;
     // Same idea when back-tracking: pages left above, not pixels.
     if (pagesBehindRef.current > PREFETCH_PAGES) return;
+    if (Date.now() - userScrollAtRef.current > 1500) return;
     // Mirror of the append guard, for back-tracking: don't pull the previous
     // chapter while the reader is still inside a later one, and leave a gap
     // between prepends so a scroll that is still running when a chapter lands
@@ -1446,6 +1470,7 @@ function ReaderInner() {
       if (prependFailuresRef.current >= APPEND_MAX_FAILURES) prependStoppedRef.current = true;
       else prependRetryAtRef.current = Date.now() + APPEND_BACKOFF_MS * prependFailuresRef.current;
     };
+    const gen = stripGenRef.current;
     (async () => {
       try {
         let attempt: Attempt<Segment | null> = { timedOut: false, value: null };
@@ -1459,6 +1484,7 @@ function ReaderInner() {
           const px = idx > 0 ? readableChapters[idx - 1] : undefined;
           if (px?.number != null) { hasCandidate = true; attempt = await withTimeout(buildLibrarySeg(px.number), APPEND_TIMEOUT_MS); }
         }
+        if (gen !== stripGenRef.current) return; // a newer strip replaced this one
         if (attempt.timedOut) failed();
         else if (attempt.value?.locked) prependStoppedRef.current = true;
         else if (attempt.value && attempt.value.pageCount > 0) {
@@ -1469,11 +1495,13 @@ function ReaderInner() {
           setPrepended((p) => [prev, ...p]);
         } else if (hasCandidate) failed();
         else prependStoppedRef.current = true;
-      } catch { failed(); }
+      } catch { if (gen === stripGenRef.current) failed(); }
       finally {
-        lastPrependAtRef.current = Date.now();
-        prependLockRef.current = false;
-        setPrepending(false);
+        if (gen === stripGenRef.current) {
+          lastPrependAtRef.current = Date.now();
+          prependLockRef.current = false;
+          setPrepending(false);
+        }
       }
     })();
   }, [settings.infiniteScroll, isContinuous, segments, chapterExistsFrom, isPreview, previewOrder, readableChapters, buildPreviewSeg, buildLibrarySeg]);
@@ -1602,7 +1630,8 @@ function ReaderInner() {
     // likely to be coasting. Touch events, not pointer events: the browser
     // fires pointercancel as soon as a touch starts panning, which would read
     // as the finger lifting mid-drag.
-    const onTouchStart = () => { touchingRef.current = true; };
+    const markUser = () => { userScrollAtRef.current = Date.now(); };
+    const onTouchStart = () => { touchingRef.current = true; markUser(); };
     const onTouchEnd = (e: TouchEvent) => {
       if (e.touches.length > 0) return;
       touchingRef.current = false;
@@ -1771,7 +1800,7 @@ function ReaderInner() {
     };
     // The wheel never flicks: whatever it moves is the wheel's, not the
     // momentum of a flick that ended just before.
-    const onWheel = () => { releasedAtRef.current = -Infinity; };
+    const onWheel = () => { releasedAtRef.current = -Infinity; markUser(); };
 
     measureRef.current = update;
     scroller.addEventListener("scroll", onScroll, { passive: true });
@@ -1779,6 +1808,11 @@ function ReaderInner() {
     scroller.addEventListener("touchend", onTouchEnd, { passive: true });
     scroller.addEventListener("touchcancel", onTouchEnd, { passive: true });
     scroller.addEventListener("wheel", onWheel, { passive: true });
+    // Touch moves (a flick coasts on after touchend), scrollbar drags, tap
+    // navigation and arrow/page keys all count as the reader scrolling.
+    scroller.addEventListener("touchmove", markUser, { passive: true });
+    scroller.addEventListener("pointerdown", markUser, { passive: true });
+    window.addEventListener("keydown", markUser);
     update();
     return () => {
       scroller.removeEventListener("scroll", onScroll);
@@ -1786,6 +1820,9 @@ function ReaderInner() {
       scroller.removeEventListener("touchend", onTouchEnd);
       scroller.removeEventListener("touchcancel", onTouchEnd);
       scroller.removeEventListener("wheel", onWheel);
+      scroller.removeEventListener("touchmove", markUser);
+      scroller.removeEventListener("pointerdown", markUser);
+      window.removeEventListener("keydown", markUser);
       if (frame) cancelAnimationFrame(frame);
       // A momentum stop releases the scroller two frames later; don't leave
       // it locked if this re-subscribes in between.
@@ -1829,6 +1866,8 @@ function ReaderInner() {
     const target = resumePageRef.current;
     if (target > 0) pageRefs.current.get(target)?.scrollIntoView();
     else scrollRef.current?.scrollTo({ top: 0 });
+    // A programmatic jump is not the reader scrolling (see the strip reset).
+    lastScrollTopRef.current = scrollRef.current?.scrollTop ?? 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isContinuous, loading, pageCount, seriesId, mihonId, chapterNumber, previewChapterIndex]);
 
