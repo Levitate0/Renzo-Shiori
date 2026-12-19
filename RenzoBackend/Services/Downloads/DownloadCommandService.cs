@@ -438,15 +438,18 @@ namespace RenzoBackend.Services.Downloads
             string? dest = dir == null ? null : PathSafety.ContainedPath(dir, zipFile);
             if (dir == null || dest == null)
                 return null;
-            var others = await _db.SeriesProviders.AsNoTracking()
-                .Where(a => a.MihonProviderId == mihonId && a.SeriesId != ch.SeriesId)
-                .Join(_db.Series.Where(s => s.OwnerId != mine.OwnerId), a => a.SeriesId, s => s.Id, (a, s) => new { a.Chapters, s.StoragePath })
-                .ToListAsync(token).ConfigureAwait(false);
+            var others = await SharedCopySourcesAsync(_db, mihonId, ch.SeriesId, mine.OwnerId, token).ConfigureAwait(false);
             foreach (var o in others)
                 foreach (Models.Chapter c in o.Chapters.Where(c => c.Url == url && !c.IsDeleted && !string.IsNullOrEmpty(c.Filename)))
                 {
                     string? src = appSettings.ResolveChapterFilePath(o.StoragePath, c.Filename);
                     if (src == null || !File.Exists(src))
+                        continue;
+                    // The other row is another user's own record, and an add can name
+                    // its chapters' files, so it could point this URL at a different
+                    // archive. Only link one holding the page list just loaded for it.
+                    int srcPages = ArchiveHelperService.GetImageFiles(src).Count;
+                    if (srcPages == 0 || srcPages != ch.Pages.Count)
                         continue;
                     Directory.CreateDirectory(dir);
                     if (!HardLink.Replace(src, dest))
@@ -454,9 +457,28 @@ namespace RenzoBackend.Services.Downloads
                         _logger.LogInformation("Could not link {Source} into {Dest}; downloading instead.", src, dest);
                         return null;
                     }
-                    return c.PageCount ?? ch.Pages.Count;
+                    return srcPages;
                 }
             return null;
+        }
+
+        /// <summary>
+        /// Other users' rows of the same extension that a shared copy may come from:
+        /// only accounts at this one's level or above. A user's rows are theirs to
+        /// shape (an add names its chapters' files), so their file never goes into
+        /// the owner's library.
+        /// </summary>
+        internal static async Task<List<(List<Models.Chapter> Chapters, string StoragePath)>> SharedCopySourcesAsync(
+            AppDbContext db, string mihonId, Guid seriesId, Guid ownerId, CancellationToken token)
+        {
+            UserLevel myLevel = await db.Users.AsNoTracking().Where(u => u.Id == ownerId)
+                .Select(u => (UserLevel?)u.Level).FirstOrDefaultAsync(token).ConfigureAwait(false) ?? UserLevel.Owner;
+            var rows = await db.SeriesProviders.AsNoTracking()
+                .Where(a => a.MihonProviderId == mihonId && a.SeriesId != seriesId)
+                .Join(db.Series.Where(s => s.OwnerId != ownerId), a => a.SeriesId, s => s.Id, (a, s) => new { a.Chapters, s.StoragePath, s.OwnerId })
+                .Join(db.Users.Where(u => u.Level >= myLevel), x => x.OwnerId, u => u.Id, (x, u) => new { x.Chapters, x.StoragePath })
+                .ToListAsync(token).ConfigureAwait(false);
+            return rows.Select(r => (r.Chapters, r.StoragePath)).ToList();
         }
 
         /// <summary>Set when the chapter was really saved (see DownloadChapterAsync).</summary>

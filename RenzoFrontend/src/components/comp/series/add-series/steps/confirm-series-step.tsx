@@ -4,16 +4,12 @@ import { type AddSeriesState } from "@/components/comp/series/add-series";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { type FullSeries, type ExistingSource } from "@/lib/api/types";
 import React from "react";
 import Image from "next/image";
 import ReactCountryFlag from "react-country-flag";
 import { getCountryCodeForLanguage } from "@/lib/utils/language-country-mapping";
 import { formatThumbnailUrl } from "@/lib/utils/thumbnail";
-import { ChevronDown } from "lucide-react";
 
 // ─── DynamicTags — kept as a named export for external consumers ─────────────
 /**
@@ -319,11 +315,6 @@ export function ConfirmSeriesStep({
     [setFormState],
   );
 
-  const handleCategoryChange = React.useCallback((newCategory: string) => {
-    categoryManuallyChanged.current = true;
-    setSelectedCategory(newCategory);
-  }, []);
-
   // ── titleSeries / useCover series (verbatim logic) ────────────────────────
   const titleSeries = React.useMemo(
     () => validFullSeries.find((series) => series.useTitle),
@@ -398,9 +389,6 @@ export function ConfirmSeriesStep({
     formState.storagePath,
     editableStoragePath,
   ]);
-
-  // ── More-options collapsible state ────────────────────────────────────────
-  const [moreOptionsOpen, setMoreOptionsOpen] = React.useState(false);
 
   // ── Derived display values ────────────────────────────────────────────────
   const displayTitle = titleSeries?.title ?? coverSeries?.title ?? "";
@@ -789,60 +777,6 @@ export function ConfirmSeriesStep({
             })}
           </div>
 
-          {/* More options — Storage Path + Category */}
-          {!isAddSourcesMode && titleSeries && (
-            <Collapsible open={moreOptionsOpen} onOpenChange={setMoreOptionsOpen}>
-              <CollapsibleTrigger asChild>
-                <button
-                  type="button"
-                  className="flex items-center gap-1.5 mt-4 text-xs text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  <ChevronDown
-                    className="h-3.5 w-3.5 transition-transform duration-200"
-                    style={{
-                      transform: moreOptionsOpen ? "rotate(180deg)" : "rotate(0deg)",
-                    }}
-                  />
-                  More options
-                </button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 sm:items-end mt-3">
-                  <div className="flex-1 min-w-0">
-                    <Label htmlFor="storage-path" className="text-sm font-medium">
-                      Storage Path
-                    </Label>
-                    <Input
-                      id="storage-path"
-                      value={editableStoragePath}
-                      onChange={(e) => handleStoragePathChange(e.target.value)}
-                      placeholder="Enter storage path..."
-                      className="mt-1 bg-card text-xs sm:text-sm"
-                    />
-                  </div>
-                  {availableCategories.length > 0 && (
-                    <div className="w-full sm:w-48">
-                      <Label htmlFor="category-select" className="text-sm font-medium">
-                        Category
-                      </Label>
-                      <Select value={selectedCategory} onValueChange={handleCategoryChange}>
-                        <SelectTrigger id="category-select" className="mt-1 bg-card">
-                          <SelectValue placeholder="Select category" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {availableCategories.filter((category: string) => category).map((category: string) => (
-                            <SelectItem key={category} value={category}>
-                              {category}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
-          )}
         </div>
       </div>
       </div>
