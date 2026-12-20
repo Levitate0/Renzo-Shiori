@@ -103,6 +103,7 @@ const CloudLatestCard: React.FC<CloudLatestCardProps> = ({ item, cardWidth, text
   return (
     <>
       <div
+        data-tour="browse-card"
         className={`relative ${cardWidth} rounded-md shadow group transition-all duration-200`}
         style={{ 
           aspectRatio: '4/6',

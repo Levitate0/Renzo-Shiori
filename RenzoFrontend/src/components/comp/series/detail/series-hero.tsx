@@ -397,7 +397,7 @@ export function SeriesHero({
             )}
 
             {/* Action toolbar */}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-2 pt-1" data-tour="series-actions">
               {/* Built-in reader — primary action; resumes where the user left off */}
               <ReadSeriesButton seriesId={series.id} />
 

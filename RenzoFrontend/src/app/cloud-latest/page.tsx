@@ -750,7 +750,7 @@ export default function CloudLatestPage() {
     <>
       {/* Browse contextual ribbon — portaled into the command bar */}
       <RibbonSlot>
-        <div className="flex w-full items-center gap-2">
+        <div className="flex w-full items-center gap-2" data-tour="browse-filters">
           {/* Source picker */}
           <div className="w-40 sm:w-48 shrink-0">
             <Select

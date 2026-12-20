@@ -59,7 +59,7 @@ function ProvidersContent() {
       </RibbonSlot>
 
       <Tabs value={tab} onValueChange={(t) => openTab(t)}>
-        <TabsList className="h-auto flex-wrap">
+        <TabsList className="h-auto flex-wrap" data-tour="sources-tabs">
           <TabsTrigger value="sources">Sources</TabsTrigger>
           <TabsTrigger value="default-priority">Default priority order</TabsTrigger>
           {canManage && (
@@ -72,7 +72,7 @@ function ProvidersContent() {
           )}
         </TabsList>
 
-        <TabsContent value="sources" className="space-y-6">
+        <TabsContent value="sources" className="space-y-6" data-tour="sources-list">
           {canManage && <ExtensionVersions />}
           <SourcesList searchTerm={searchTerm} clearSearch={clearSearch} />
         </TabsContent>

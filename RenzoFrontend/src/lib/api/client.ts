@@ -1,4 +1,5 @@
 import { getApiConfig } from './config';
+import { demoResponse } from '@/lib/demo/demo-mode';
 
 // Single in-flight silent-refresh shared across concurrent 401s, so a burst of
 // failing requests triggers exactly one /api/auth/refresh (the endpoint rotates
@@ -89,6 +90,10 @@ class RenzoApiClient {
     options: RequestInit = {},
     isRetryAfterRefresh = false
   ): Promise<T> {
+    // The tour answers from placeholder data and drops writes (demo-mode.ts).
+    const demo = demoResponse(options.method ?? 'GET', endpoint);
+    if (demo) return demo.value as T;
+
     const url = this.baseUrl ? `${this.baseUrl}${endpoint}` : endpoint;
 
     // Determine if we're sending FormData

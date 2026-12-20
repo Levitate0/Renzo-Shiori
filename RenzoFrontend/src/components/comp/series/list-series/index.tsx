@@ -177,6 +177,7 @@ export function ListSeries({ filterFn, sortFn, cardWidth = "w-40", cardWidthOpti
         return (
           <div
             key={series.id}
+            data-tour="series-card"
             className={`relative ${cardWidth} rounded-md shadow group transition-all duration-200`} style={{
               aspectRatio: '4/6',
               ...(showRing ? {

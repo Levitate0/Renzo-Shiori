@@ -164,7 +164,7 @@ export default function StatusPage() {
       {canOwner && health && <EnginePanel health={health} />}
 
       {/* Summary tiles */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-tour="status-tiles">
         <StatTile
           label="Series Warnings"
           value={seriesWarnings}

@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { getProgressHub } from '../signalr/progressHub';
 import { JobType, ProgressStatus } from '../types';
 import type { ProgressState, DownloadCardInfo } from '../types';
+import { DEMO_MODE_EVENT, isDemoMode } from '@/lib/demo/demo-mode';
 
 // useQueue / useRemoveFromQueue / useClearQueue lived here and were backed by a
 // MockQueueService that only ever mutated an empty in-memory array — no HTTP
@@ -117,7 +118,20 @@ function subscribe(notify: () => void): () => void {
   };
 }
 
-const getSnapshot = (): DownloadProgress[] => currentList;
+// The tour shows one placeholder download; the real list keeps updating
+// underneath and is back the moment the tour ends.
+const DEMO_LIST: DownloadProgress[] = [{
+  id: 'demo-download',
+  cardInfo: { pageCount: 8, provider: 'Example Source', language: 'en', title: 'Example Series A', chapterNumber: 24, chapterName: 'Chapter 24', thumbnailUrl: '/demo/cover/Series%20A' },
+  percentage: 62,
+  message: 'Page 5 of 8',
+  status: ProgressStatus.InProgress,
+}];
+if (typeof window !== 'undefined') {
+  window.addEventListener(DEMO_MODE_EVENT, () => subscribers.forEach((notify) => notify()));
+}
+
+const getSnapshot = (): DownloadProgress[] => (isDemoMode() ? DEMO_LIST : currentList);
 const getServerSnapshot = (): DownloadProgress[] => EMPTY;
 
 // Hook for live download progress via SignalR

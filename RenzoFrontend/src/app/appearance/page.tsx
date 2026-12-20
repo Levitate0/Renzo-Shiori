@@ -92,7 +92,7 @@ export default function AppearancePage() {
             <CardDescription>Pick a look. Applies instantly and syncs to your account.</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" data-tour="appearance-themes">
               {THEME_PRESETS.map((t) => {
                 const active = preset === t.id;
                 return (

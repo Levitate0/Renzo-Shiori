@@ -1,5 +1,6 @@
 import { getApiConfig } from "@/lib/api/config";
 import { getCachedImageToken } from "@/lib/api/imageToken";
+import { demoImage, isDemoMode } from "@/lib/demo/demo-mode";
 
 /**
  * Cover placeholder for series with no thumbnail — the Renzo Shiori mark.
@@ -34,6 +35,7 @@ export const formatThumbnailUrl = (thumbnailUrl?: string): string => {
   if (!thumbnailUrl) {
     return missingCoverPlaceholder();
   }
+  if (isDemoMode()) return demoImage(thumbnailUrl);
   if (thumbnailUrl.startsWith("http")) {
     return thumbnailUrl;
   }

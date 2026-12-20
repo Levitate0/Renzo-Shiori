@@ -147,7 +147,7 @@ interface SectionGroupProps {
 const SectionGroup = memo(function SectionGroup({ label, items, callbacks }: SectionGroupProps) {
   if (items.length === 0) return null;
   return (
-    <section className="mb-10">
+    <section className="mb-10" data-tour="feed-group">
       <div className="px-1 pb-2 text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
         {label}
       </div>
@@ -413,7 +413,7 @@ export default function QueuePage() {
         {/* mx-auto (not w-full justify-center): centered overflow in the
             ribbon's scroll container would push the leftmost pills past the
             scroll origin, making them unreachable on narrow screens. */}
-        <div className="mx-auto flex">
+        <div className="mx-auto flex" data-tour="queue-filters">
           <FilterPills value={filter} onChange={setFilter} />
         </div>
       </RibbonSlot>
@@ -431,7 +431,7 @@ export default function QueuePage() {
               </span>
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground" data-tour="queue-actions">
               {canOwner && (
                 <button
                   type="button"

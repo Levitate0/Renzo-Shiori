@@ -57,7 +57,7 @@ export default function UsersPage() {
         </p>
         <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
           <DialogTrigger asChild>
-            <Button>
+            <Button data-tour="users-add">
               <Plus className="w-4 h-4 mr-2" />
               Add User
             </Button>
@@ -115,7 +115,7 @@ export default function UsersPage() {
           </DialogContent>
         </Dialog>
       </div>
-      <UserManager />
+      <div data-tour="users-list"><UserManager /></div>
     </div>
   );
 }

@@ -1450,7 +1450,7 @@ function SeriesPageContent() {
 
           {/* Left column — source management + recent downloads (scrolls
               internally on desktop if taller than the viewport) */}
-          <div className="order-2 min-w-0 space-y-6 lg:order-1 lg:min-h-0 lg:overflow-y-auto">
+          <div className="order-2 min-w-0 space-y-6 lg:order-1 lg:min-h-0 lg:overflow-y-auto" data-tour="series-sources">
             <SourcesSection
               series={series}
               providers={visibleProviders}
@@ -1480,7 +1480,7 @@ function SeriesPageContent() {
           </div>
 
           {/* Right column — the chapters list (fills column height on desktop) */}
-          <div className="order-1 min-w-0 lg:order-2 lg:min-h-0">
+          <div className="order-1 min-w-0 lg:order-2 lg:min-h-0" data-tour="series-chapters">
             <ChaptersSection
               seriesId={series.id}
               paused={pausedDownloads}

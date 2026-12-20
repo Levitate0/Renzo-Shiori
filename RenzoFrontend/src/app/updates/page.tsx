@@ -271,7 +271,7 @@ const SectionGroup = memo(function SectionGroup({
   const groups = useMemo(() => groupConsecutiveRows(rows, bucketKey), [rows, bucketKey]);
   if (rows.length === 0) return null;
   return (
-    <section className="mb-10">
+    <section className="mb-10" data-tour="feed-group">
       <div className="px-1 pb-2 text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
         {label}
       </div>
@@ -385,7 +385,7 @@ export default function UpdatesPage() {
   return (
     <div className="mx-auto max-w-[1100px] py-6 sm:py-10">
       {/* Header */}
-      <header className="mb-8">
+      <header className="mb-8" data-tour="updates-header">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[22px] font-semibold tracking-tight">Updates</h1>
           <span className="text-sm tabular-nums text-muted-foreground/70">

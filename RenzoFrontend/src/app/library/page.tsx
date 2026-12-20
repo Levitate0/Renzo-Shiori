@@ -279,7 +279,7 @@ export default function RootPage() {
           {/* Status filter — single Select with status-colored dots and live
               count badges. Mirrors the cinematic-galaxy mockup's "Status: All"
               dropdown while keeping our existing Select primitive. */}
-          <div className="w-36 sm:w-44 shrink-0">
+          <div className="w-36 sm:w-44 shrink-0" data-tour="library-filters">
             <Select value={tab} onValueChange={setTab}>
               <SelectTrigger className="w-full !pr-2 caret-transparent h-8 text-xs sm:text-sm">
                 <SelectValue />
@@ -428,6 +428,7 @@ export default function RootPage() {
             variant="outline"
             size="sm"
             onClick={toggleHideAdult}
+            data-tour="adult-toggle"
             aria-pressed={!hideAdult}
             title={hideAdult ? "Adult (18+) titles are hidden" : "Adult (18+) titles are shown"}
             className={`h-8 shrink-0 gap-1.5 px-2.5 text-xs ${
@@ -442,7 +443,7 @@ export default function RootPage() {
           </Button>
 
           {/* Right cluster: sort, card size, add series */}
-          <div className="ml-auto flex items-center gap-2 shrink-0">
+          <div className="ml-auto flex items-center gap-2 shrink-0" data-tour="library-view">
             {canOwner && (
               <button
                 type="button"
@@ -485,7 +486,7 @@ export default function RootPage() {
 
             <TrackAllButton />
 
-            <div className="h-8">
+            <div className="h-8" data-tour="add-series">
               <AddSeries />
             </div>
           </div>

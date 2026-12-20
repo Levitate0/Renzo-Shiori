@@ -2393,7 +2393,7 @@ function ReaderInner() {
 
       {/* ── Top chrome ── */}
       {chromeVisible && !loading && (
-        <div className="absolute inset-x-0 top-0 flex items-center gap-2 bg-black/70 px-3 py-2 text-white backdrop-blur">
+        <div className="absolute inset-x-0 top-0 flex items-center gap-2 bg-black/70 px-3 py-2 text-white backdrop-blur" data-tour="reader-top">
           <button onClick={() => router.back()} className="rounded p-1.5 hover:bg-white/10" title="Back">
             <ArrowLeft className="h-5 w-5" />
           </button>
@@ -2466,7 +2466,7 @@ function ReaderInner() {
 
       {/* ── Bottom chrome ── */}
       {chromeVisible && !loading && !error && activePageCount > 0 && (
-        <div className="absolute inset-x-0 bottom-0 flex items-center gap-3 bg-black/70 px-4 py-2.5 text-white backdrop-blur">
+        <div className="absolute inset-x-0 bottom-0 flex items-center gap-3 bg-black/70 px-4 py-2.5 text-white backdrop-blur" data-tour="reader-bottom">
           <button onClick={() => goToChapter(-1)} className="rounded p-1.5 hover:bg-white/10" title="Previous chapter">
             <ChevronLeft className="h-5 w-5" />
           </button>

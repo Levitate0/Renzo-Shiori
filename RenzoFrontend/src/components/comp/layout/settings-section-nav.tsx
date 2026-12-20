@@ -63,7 +63,7 @@ export function SettingsSectionNav({
   return (
     <>
       {/* Narrow screens: trigger opens the same list in a full drawer. */}
-      <div className="lg:hidden">
+      <div className="lg:hidden" data-tour="section-nav">
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetTrigger asChild>
             <Button variant="outline" className="w-full justify-between">
@@ -82,7 +82,7 @@ export function SettingsSectionNav({
       </div>
 
       {/* Wider screens: inline sidebar. */}
-      <div className="hidden lg:block">{renderList()}</div>
+      <div className="hidden lg:block" data-tour="section-nav">{renderList()}</div>
     </>
   );
 }

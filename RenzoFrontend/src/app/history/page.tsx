@@ -266,7 +266,7 @@ const SectionGroup = memo(function SectionGroup({
 }) {
   if (rows.length === 0) return null;
   return (
-    <section className="mb-10">
+    <section className="mb-10" data-tour="feed-group">
       <div className="px-1 pb-2 text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
         {label}
       </div>
