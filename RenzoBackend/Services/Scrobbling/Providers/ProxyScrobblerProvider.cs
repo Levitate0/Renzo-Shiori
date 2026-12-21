@@ -9,17 +9,16 @@ using Microsoft.Extensions.Logging;
 namespace RenzoBackend.Services.Scrobbling.Providers;
 
 /// <summary>
-/// Abstract base class for scrobbler providers that use the central OAuth proxy
-/// for authorization (token exchange/refresh) but call provider APIs directly
-/// for search, read-state, and tracking operations.
+/// Base for the OAuth trackers (AniList, MyAnimeList). Both use public clients,
+/// as Suwayomi and Mihon do: AniList's implicit grant and a MAL "other" app with
+/// PKCE have no client secret, so this server talks to them directly with no
+/// broker. Both send the browser back to one static relay page
+/// (<see cref="RelayUrl"/>), which forwards to the server named in the state.
 /// </summary>
 public abstract class ProxyScrobblerProvider : IScrobblerProvider
 {
-    protected readonly HttpClient _proxyHttpClient;
     protected HttpClient _apiHttpClient = null!; // Set by subclass constructors
     protected readonly ILogger _logger;
-    protected readonly string _instanceKey;
-    protected readonly string _proxyBaseUrl;
     protected readonly string _providerName;
     protected string? _accessToken;
     protected Guid? _userId;
@@ -45,53 +44,6 @@ public abstract class ProxyScrobblerProvider : IScrobblerProvider
         _userId = useruid;
     }
 
-    // Cached across all provider instances so the key file is read/generated once.
-    private static string? _resolvedInstanceKey;
-    private static readonly object _instanceKeyLock = new();
-
-    /// <summary>
-    /// The identifier this instance presents to the scrobbler OAuth proxy. It only
-    /// needs to be non-empty and STABLE (the proxy rejects an empty key and isolates
-    /// tokens per key) — it is NOT pre-registered anywhere. So rather than making
-    /// every deployer configure one, we honor an explicit Scrobbling:InstanceKey /
-    /// Scrobbling__InstanceKey override, else read a persisted key from the config
-    /// dir, else generate one and save it. Zero setup for a fresh container.
-    /// </summary>
-    private static string ResolveInstanceKey(IConfiguration configuration, ILogger logger)
-    {
-        string? configured = configuration.GetValue<string>("Scrobbling:Proxy:InstanceKey")
-                             ?? configuration.GetValue<string>("Scrobbling:InstanceKey");
-        if (!string.IsNullOrWhiteSpace(configured))
-            return configured.Trim();
-
-        lock (_instanceKeyLock)
-        {
-            if (!string.IsNullOrEmpty(_resolvedInstanceKey))
-                return _resolvedInstanceKey;
-
-            string dir = configuration["runtimeDirectory"] ?? ".";
-            string path = Path.Combine(dir, "scrobbler-instance.key");
-            try
-            {
-                if (File.Exists(path))
-                {
-                    string existing = File.ReadAllText(path).Trim();
-                    if (!string.IsNullOrWhiteSpace(existing))
-                        return _resolvedInstanceKey = existing;
-                }
-                string generated = Guid.NewGuid().ToString("N");
-                File.WriteAllText(path, generated);
-                logger.LogInformation("Scrobbler: generated a persistent instance key at {Path} (no manual config needed).", path);
-                return _resolvedInstanceKey = generated;
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Scrobbler: couldn't persist an instance key; using a per-session one.");
-                return _resolvedInstanceKey = Guid.NewGuid().ToString("N");
-            }
-        }
-    }
-
     protected ProxyScrobblerProvider(
         IHttpClientFactory httpClientFactory,
         IConfiguration configuration,
@@ -100,14 +52,9 @@ public abstract class ProxyScrobblerProvider : IScrobblerProvider
         ITokenStorageService tokenStorage,
         ScrobblerTokenProtector tokenProtector)
     {
-        _proxyHttpClient = httpClientFactory.CreateClient("Scrobbler_Proxy");
         _logger = logger;
         _tokenStorage = tokenStorage;
         _tokenProtector = tokenProtector;
-
-        _proxyBaseUrl = configuration.GetValue<string>("Scrobbling:ProxyUrl")?.TrimEnd('/')
-                        ?? "https://renzo-apps.levitatemedia.top/auth";
-        _instanceKey = ResolveInstanceKey(configuration, logger);
 
         ProviderType = providerType;
         DisplayName = providerType switch
@@ -137,120 +84,86 @@ public abstract class ProxyScrobblerProvider : IScrobblerProvider
     }
 
 
-    // ── OAuth Proxy Methods (concrete) ──
+    // ── OAuth (public clients, no secret) ──
 
-    public async Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state, string? requester = null)
+    /// <summary>Static page both providers return to; it forwards to the server in the state.</summary>
+    public const string RelayUrl = "https://renzo-ecosystem.levitatemedia.top/oauth/";
+    // Public client ids: every sign-in shows them in the address bar anyway.
+    internal const string AniListClientId = "60947";
+    internal const string MalClientId = "5bc1cb61797bd992feb55dcfe0be064d";
+
+    /// <summary>The provider's sign-in page. <paramref name="verifier"/> is the PKCE code (MAL only; MAL accepts only "plain").</summary>
+    public string BuildAuthUrl(string state, string verifier) => ProviderType == ScrobblerProvider.AniList
+        ? $"https://anilist.co/api/v2/oauth/authorize?client_id={AniListClientId}&response_type=token&state={Uri.EscapeDataString(state)}"
+        : $"https://myanimelist.net/v1/oauth2/authorize?response_type=code&client_id={MalClientId}"
+          + $"&code_challenge={verifier}&code_challenge_method=plain&state={Uri.EscapeDataString(state)}";
+
+    /// <summary>What the relay forwarded, as tokens: AniList sends the token itself, MAL a code to exchange.</summary>
+    public async Task<ScrobblerTokenResult> CompleteAsync(IReadOnlyDictionary<string, string> query, string verifier)
     {
-        // Headers on this request only: setting them on the shared client's
-        // defaults let two concurrent sign-ins swap them.
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{_proxyBaseUrl}/api/oauth/{_providerName}/url");
-        request.Headers.Add("X-Instance-Key", _instanceKey);
-        // Tell the (now container-hosted) proxy the PUBLIC base URL so the OAuth
-        // redirect_uri it registers matches the admin's provider app. Derived from the
-        // caller's public request host (passed as redirectUri by ScrobblerController).
-        if (Uri.TryCreate(redirectUri, UriKind.Absolute, out var pubUri))
-            request.Headers.Add("X-Public-Base", $"{pubUri.Scheme}://{pubUri.Authority}");
-        // Per user, so the broker never hands two of this install's users the
-        // same pending sign-in (review findings 12, 24).
-        if (!string.IsNullOrEmpty(requester))
-            request.Headers.Add("X-Instance-User", requester);
-
-        // Proxy generates its own state and redirectUri — no body needed
-        var response = await _proxyHttpClient.SendAsync(request);
-
-        response.EnsureSuccessStatusCode();
-        var result = await response.Content.ReadFromJsonAsync<ProxyAuthUrlResponse>();
-
-        return new ScrobblerAuthUrlResult
+        if (ProviderType == ScrobblerProvider.AniList)
         {
-            AuthUrl = result?.AuthUrl ?? string.Empty,
-            State = result?.State ?? state
-        };
-    }
-
-    public async Task<ScrobblerTokenResult> ExchangeCodeAsync(string code, string redirectUri)
-    {
-        // ExchangeCodeAsync is called by ProxyCallback with the OAuth STATE as
-        // the "code" (the proxy already exchanged the real code). It used to read
-        // a [ThreadStatic] set by the caller, which doesn't follow an await: the
-        // continuation could see another request's state and fetch another
-        // user's tokens (review finding 24).
-        var state = code;
-
-        var request = new { state, instanceKey = _instanceKey };
-
-        var response = await _proxyHttpClient.PostAsJsonAsync(
-            $"{_proxyBaseUrl}/api/oauth/{_providerName}/token", request);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            var error = await response.Content.ReadFromJsonAsync<ProxyErrorResponse>();
+            if (!query.TryGetValue("access_token", out var accessToken) || string.IsNullOrEmpty(accessToken))
+                return new ScrobblerTokenResult { Success = false, ErrorMessage = "AniList didn't return a token." };
+            int.TryParse(query.GetValueOrDefault("expires_in"), out var seconds);
             return new ScrobblerTokenResult
             {
-                Success = false,
-                ErrorMessage = error?.Error ?? "Failed to retrieve tokens from proxy"
+                Success = true,
+                AccessToken = accessToken,
+                ExpiresAt = seconds > 0 ? DateTime.UtcNow.AddSeconds(seconds) : null,
             };
         }
-
-        var result = await response.Content.ReadFromJsonAsync<ProxyTokenResponse>();
-        return new ScrobblerTokenResult
-        {
-            Success = true,
-            AccessToken = result?.AccessToken,
-            RefreshToken = result?.RefreshToken,
-            ExpiresAt = result?.ExpiresAt
-        };
+        if (!query.TryGetValue("code", out var code) || string.IsNullOrEmpty(code))
+            return new ScrobblerTokenResult { Success = false, ErrorMessage = "MyAnimeList didn't return a code." };
+        return await MalTokenAsync(new() { ["grant_type"] = "authorization_code", ["code"] = code, ["code_verifier"] = verifier });
     }
 
-    public async Task<ScrobblerTokenResult> RefreshTokenAsync(string refreshToken)
+    public Task<ScrobblerAuthUrlResult> GetAuthorizationUrlAsync(string redirectUri, string state, string? requester = null)
+        => throw new NotSupportedException("Use BuildAuthUrl: the redirect is the fixed relay page.");
+
+    public Task<ScrobblerTokenResult> ExchangeCodeAsync(string code, string redirectUri)
+        => throw new NotSupportedException("Use CompleteAsync.");
+
+    public async Task<ScrobblerTokenResult> RefreshTokenAsync(string refreshToken) =>
+        ProviderType == ScrobblerProvider.MyAnimeList
+            ? await MalTokenAsync(new() { ["grant_type"] = "refresh_token", ["refresh_token"] = refreshToken })
+            // AniList tokens last a year and can't be refreshed: the user connects again.
+            : new ScrobblerTokenResult { Success = false, ErrorMessage = "AniList sign-in expired. Connect again." };
+
+    private async Task<ScrobblerTokenResult> MalTokenAsync(Dictionary<string, string> form)
     {
-        var request = new { refreshToken };
-
-        _proxyHttpClient.DefaultRequestHeaders.Remove("X-Instance-Key");
-        _proxyHttpClient.DefaultRequestHeaders.Add("X-Instance-Key", _instanceKey);
-
-        var response = await _proxyHttpClient.PostAsJsonAsync(
-            $"{_proxyBaseUrl}/api/oauth/{_providerName}/refresh", request);
-
-        if (!response.IsSuccessStatusCode)
+        form["client_id"] = MalClientId;
+        try
         {
-            var error = await response.Content.ReadFromJsonAsync<ProxyErrorResponse>();
+            using var response = await _apiHttpClient.PostAsync("https://myanimelist.net/v1/oauth2/token", new FormUrlEncodedContent(form));
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("MyAnimeList token request ({Grant}) failed: HTTP {Status}", form["grant_type"], (int)response.StatusCode);
+                return new ScrobblerTokenResult { Success = false, ErrorMessage = $"MyAnimeList refused the sign-in (HTTP {(int)response.StatusCode})." };
+            }
+            var t = await response.Content.ReadFromJsonAsync<MalTokenResponse>();
+            if (string.IsNullOrEmpty(t?.AccessToken))
+                return new ScrobblerTokenResult { Success = false, ErrorMessage = "MyAnimeList didn't return a token." };
             return new ScrobblerTokenResult
             {
-                Success = false,
-                ErrorMessage = error?.Error ?? "Failed to refresh token via proxy"
+                Success = true,
+                AccessToken = t.AccessToken,
+                RefreshToken = t.RefreshToken,
+                ExpiresAt = t.ExpiresIn > 0 ? DateTime.UtcNow.AddSeconds(t.ExpiresIn) : null,
             };
         }
-
-        var result = await response.Content.ReadFromJsonAsync<ProxyTokenResponse>();
-        return new ScrobblerTokenResult
+        catch (Exception ex)
         {
-            Success = true,
-            AccessToken = result?.AccessToken,
-            RefreshToken = result?.RefreshToken,
-            ExpiresAt = result?.ExpiresAt
-        };
+            _logger.LogWarning(ex, "MyAnimeList token request ({Grant}) failed", form["grant_type"]);
+            return new ScrobblerTokenResult { Success = false, ErrorMessage = "Couldn't reach MyAnimeList. Try again shortly." };
+        }
     }
+
     public string GetUserExternalKey(string externalSeriesId) => $"{_userId}:{externalSeriesId}";
 
     public Task<bool> ValidateApiKeyAsync(string apiKey) => Task.FromResult(false);
 
-    public async Task<bool> ValidateTokenAsync(CancellationToken token = default)
-    {
-        try
-        {
-            _proxyHttpClient.DefaultRequestHeaders.Remove("X-Instance-Key");
-            _proxyHttpClient.DefaultRequestHeaders.Add("X-Instance-Key", _instanceKey);
-
-            var response = await _proxyHttpClient.GetAsync(
-                $"{_proxyBaseUrl}/api/oauth/{_providerName}/validate", token);
-            return response.IsSuccessStatusCode;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    public Task<bool> ValidateTokenAsync(CancellationToken token = default) => Task.FromResult(!string.IsNullOrEmpty(_accessToken));
 
     // ── Token Lifecycle ──
 
@@ -288,22 +201,11 @@ public abstract class ProxyScrobblerProvider : IScrobblerProvider
         
     // ── JSON Models ──
 
-    private class ProxyAuthUrlResponse
+    private class MalTokenResponse
     {
-        public string AuthUrl { get; set; } = string.Empty;
-        public string State { get; set; } = string.Empty;
-    }
-
-    private class ProxyTokenResponse
-    {
-        public string AccessToken { get; set; } = string.Empty;
-        public string? RefreshToken { get; set; }
-        public DateTime? ExpiresAt { get; set; }
-    }
-
-    private class ProxyErrorResponse
-    {
-        public string Error { get; set; } = string.Empty;
+        [System.Text.Json.Serialization.JsonPropertyName("access_token")] public string? AccessToken { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("refresh_token")] public string? RefreshToken { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("expires_in")] public int ExpiresIn { get; set; }
     }
 }
 

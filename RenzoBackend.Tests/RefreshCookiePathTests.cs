@@ -74,15 +74,14 @@ public class ContentPreferencesWireTests
 public class TrackerSignInStateTests
 {
     [Fact]
-    public void Only_the_user_who_started_a_sign_in_may_collect_it()
+    public void A_sign_in_is_found_only_by_its_nonce_and_keeps_its_user()
     {
-        Guid a = Guid.NewGuid(), b = Guid.NewGuid();
-        string state = Guid.NewGuid().ToString("N");
-        ScrobblerController.RememberState(state, a);
-        Assert.True(ScrobblerController.StateBelongsTo(state, a));
-        Assert.False(ScrobblerController.StateBelongsTo(state, b));
-        Assert.False(ScrobblerController.StateBelongsTo("never-started", a));
-        Assert.NotEqual(ScrobblerController.RequesterTag(a), ScrobblerController.RequesterTag(b));
-        Assert.DoesNotContain(a.ToString("N"), ScrobblerController.RequesterTag(a));
+        Guid a = Guid.NewGuid();
+        string nonce = Guid.NewGuid().ToString("N");
+        ScrobblerController.PendingSignIns[nonce] = new ScrobblerController.PendingSignIn
+            { User = a, Provider = RenzoBackend.Models.Enums.ScrobblerProvider.AniList, Verifier = "v" };
+        Assert.Equal(a, ScrobblerController.FindPending(nonce)!.User);
+        Assert.Null(ScrobblerController.FindPending("never-started"));
+        Assert.Null(ScrobblerController.FindPending(null));
     }
 }

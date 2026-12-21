@@ -32,6 +32,11 @@ public class AuthRoutesTests
     [InlineData("GET", "/" + "0123456789ABCDEF0123456789ABCDEF", false)]
     // Container-hosted OAuth callback.
     [InlineData("GET", "/oauth/anilist/callback", true)]
+    // Tracker sign-in return from the relay page: GET only, exact path.
+    [InlineData("GET", "/api/scrobbler/oauth/return", true)]
+    [InlineData("POST", "/api/scrobbler/oauth/return", false)]
+    [InlineData("GET", "/api/scrobbler/oauth/return/x", false)]
+    [InlineData("GET", "/api/scrobbler/callback/AniList", false)]
     public void Skips_sign_in_only_where_intended(string method, string path, bool open)
     {
         var p = new PathString(path);

@@ -41,7 +41,7 @@ export const externalLinks: ExternalLinkDef[] = [
   },
   {
     name: "Website",
-    href: "https://renzo-apps.levitatemedia.top",
+    href: "https://renzo-ecosystem.levitatemedia.top",
     icon: <Globe className="h-4 w-4" />,
   },
 ];

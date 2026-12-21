@@ -17,27 +17,30 @@ namespace RenzoBackend.Controllers;
 [RequireUserLevel(UserLevel.User)]
 public class ScrobblerController : ControllerBase
 {
-    // Which user started each pending tracker sign-in, for ProxyCallback. In
-    // memory: after a restart the user just starts the sign-in again.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Guid User, DateTime At)> PendingStates = new();
+    // Pending AniList/MAL sign-ins, keyed by a random nonce. In memory: after a
+    // restart the user just starts the sign-in again.
+    internal sealed class PendingSignIn
+    {
+        public required Guid User { get; init; }
+        public required ScrobblerProvider Provider { get; init; }
+        public required string Verifier { get; init; }
+        public DateTime At { get; } = DateTime.UtcNow;
+        public volatile bool Done;
+        public volatile string? Error;
+    }
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, PendingSignIn> PendingSignIns = new();
     private static readonly TimeSpan PendingStateTtl = TimeSpan.FromMinutes(30);
 
-    internal static void RememberState(string? state, Guid userId)
+    internal static PendingSignIn? FindPending(string? nonce)
     {
-        if (string.IsNullOrEmpty(state)) return;
         DateTime now = DateTime.UtcNow;
-        foreach (var kv in PendingStates)
-            if (now - kv.Value.At > PendingStateTtl) PendingStates.TryRemove(kv.Key, out _);
-        PendingStates[state] = (userId, now);
+        foreach (var kv in PendingSignIns)
+            if (now - kv.Value.At > PendingStateTtl) PendingSignIns.TryRemove(kv.Key, out _);
+        return !string.IsNullOrEmpty(nonce) && PendingSignIns.TryGetValue(nonce, out var p) ? p : null;
     }
 
-    internal static bool StateBelongsTo(string? state, Guid userId) =>
-        !string.IsNullOrEmpty(state) && PendingStates.TryGetValue(state, out var p)
-        && p.User == userId && DateTime.UtcNow - p.At <= PendingStateTtl;
-
-    /// <summary>An opaque per-user tag for the OAuth broker (a hash, not the id).</summary>
-    internal static string RequesterTag(Guid userId) =>
-        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("shiori-oauth:" + userId)))[..32].ToLowerInvariant();
+    private static string Base64Url(byte[] bytes) =>
+        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     private readonly AppDbContext _db;
     private readonly ScrobblerProviderFactory _providerFactory;
@@ -286,122 +289,57 @@ public class ScrobblerController : ControllerBase
         return Ok(new { connected = true });
     }
 
-    // ── OAuth (AniList, MAL via proxy) ──
+    // ── OAuth (AniList, MAL: public clients, no broker) ──
 
     /// <summary>
     /// POST /api/scrobbler/config/{provider}/authorize
-    /// Get authorization URL for the provider.
+    /// The provider's sign-in URL. Its state carries this server's return address
+    /// for the relay page, plus a one-time nonce that the client polls with.
     /// </summary>
     [HttpPost("config/{provider}/authorize")]
-    public async Task<ActionResult<OAuthAuthorizeResponseDto>> Authorize(string provider)
+    public ActionResult<OAuthAuthorizeResponseDto> Authorize(string provider)
     {
         if (!TryGetUserId(out var userId))
             return Unauthorized();
-        _logger.LogInformation("Scrobbler authorize requested for '{Provider}'.", provider);
         if (!Enum.TryParse<ScrobblerProvider>(provider, true, out var providerEnum))
             return BadRequest(new { message = "Invalid provider" });
+        if (_providerFactory.GetProvider(providerEnum) is not ProxyScrobblerProvider oauth)
+            return BadRequest(new { message = "Provider does not use OAuth." });
 
-        var scrobbler = _providerFactory.GetProvider(providerEnum);
-        if (scrobbler == null)
-            return BadRequest(new { message = "Provider not found" });
+        string nonce = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        string verifier = Base64Url(System.Security.Cryptography.RandomNumberGenerator.GetBytes(48)); // 64 chars (PKCE: 43-128)
+        FindPending(null); // prune
+        PendingSignIns[nonce] = new PendingSignIn { User = userId, Provider = providerEnum, Verifier = verifier };
 
-        if (!scrobbler.RequiresOAuth)
-            return BadRequest(new { message = "Provider does not use OAuth. Use API key configuration instead." });
-
-        if (scrobbler.SupportsDirectAuth)
-            return BadRequest(new { message = "Provider uses direct authentication. Use the /direct endpoint instead." });
-
-        var state = Guid.NewGuid().ToString("N");
-        var redirectUri = $"{Request.Scheme}://{Request.Host}/api/scrobbler/config/{provider}/callback";
-
-        try
-        {
-            var result = await scrobbler.GetAuthorizationUrlAsync(redirectUri, state, RequesterTag(userId));
-            RememberState(result.State, userId);
-            _logger.LogInformation("Scrobbler authorize for '{Provider}': got auth URL (len {Len}), state {State}.",
-                provider, result.AuthUrl?.Length ?? 0, result.State);
-            return Ok(new OAuthAuthorizeResponseDto
-            {
-                AuthUrl = result.AuthUrl,
-                State = result.State
-            });
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Scrobbler authorize for '{Provider}' failed building the auth URL (proxy unreachable / rejected?).", provider);
-            return StatusCode(502, new { message = "Could not reach the OAuth service. Try again shortly." });
-        }
+        string returnUrl = $"{Request.Scheme}://{Request.Host}{Request.PathBase}/api/scrobbler/oauth/return";
+        string state = Base64Url(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new Dictionary<string, string> { ["r"] = returnUrl, ["n"] = nonce, ["p"] = oauth.DisplayName }));
+        _logger.LogInformation("Scrobbler authorize for '{Provider}' (user {User}).", provider, userId);
+        return Ok(new OAuthAuthorizeResponseDto { AuthUrl = oauth.BuildAuthUrl(state, verifier), State = nonce });
     }
 
     /// <summary>
-    /// GET /api/scrobbler/callback/{provider}
-    /// Called by the OAuth proxy after successful code exchange (redirect).
-    /// The proxy redirects here with ?state=xxx&provider=yyy.
-    /// We retrieve the encrypted tokens from the proxy using the state.
+    /// GET /api/scrobbler/callback/{provider}?state={nonce}
+    /// Polled by the client until the sign-in has finished: 200 once connected,
+    /// 400 while waiting or after a failure (the message says which).
     /// </summary>
     [HttpGet("callback/{provider}")]
-    public async Task<ActionResult> ProxyCallback(string provider, [FromQuery] string state)
+    public ActionResult ProxyCallback(string provider, [FromQuery] string state)
     {
         if (!TryGetUserId(out var userId))
             return Unauthorized();
-        // Only the user who started this sign-in may collect its tokens: any
-        // signed-in caller could redeem any state (review findings 12, 24).
-        if (!StateBelongsTo(state, userId))
+        var pending = FindPending(state);
+        // Only the user who started this sign-in may poll it (review findings 12, 24).
+        if (pending == null || pending.User != userId)
             return StatusCode(403, new { message = "This sign-in was started by another session. Start it again." });
-
-        if (!Enum.TryParse<ScrobblerProvider>(provider, true, out var providerEnum))
-            return BadRequest(new { message = "Invalid provider" });
-
-        var scrobbler = _providerFactory.GetProvider(providerEnum);
-        if (scrobbler == null)
-            return BadRequest(new { message = "Provider not found" });
-
-        // The proxy already exchanged the code using its stored client_secret;
-        // ExchangeCodeAsync gets the state as its "code" to fetch the tokens.
-        var redirectUri = $"{Request.Scheme}://{Request.Host}/api/scrobbler/config/{provider}/callback";
-        var tokenResult = await scrobbler.ExchangeCodeAsync(state, redirectUri);
-
-        if (!tokenResult.Success || string.IsNullOrEmpty(tokenResult.AccessToken))
+        if (pending.Error != null)
         {
-            _logger.LogInformation("Scrobbler {Provider} callback for user {User}: proxy token retrieval not ready (state={State}): {Err}",
-                provider, userId, state, tokenResult.ErrorMessage ?? "no access token");
-            return BadRequest(new { message = tokenResult.ErrorMessage ?? "Failed to retrieve tokens from proxy" });
+            PendingSignIns.TryRemove(state, out _);
+            return BadRequest(new { message = pending.Error });
         }
-
-        // Delegate encryption + storage to ITokenStorageService
-        await _tokenStorage.StoreTokenResultAsync(userId, providerEnum, tokenResult);
-        _logger.LogInformation("Scrobbler {Provider} connected for user {User} (token stored, expires {Exp}).",
-            provider, userId, tokenResult.ExpiresAt);
-
-        return Ok(new { connected = true });
-    }
-
-    /// <summary>
-    /// POST /api/scrobbler/config/{provider}/callback
-    /// Exchange OAuth code for tokens (native OAuth flow, no proxy — kept for compatibility).
-    /// </summary>
-    [HttpPost("config/{provider}/callback")]
-    public async Task<ActionResult> Callback(string provider, [FromBody] OAuthCallbackRequestDto callback)
-    {
-        if (!TryGetUserId(out var userId))
-            return Unauthorized();
-
-        if (!Enum.TryParse<ScrobblerProvider>(provider, true, out var providerEnum))
-            return BadRequest(new { message = "Invalid provider" });
-
-        var scrobbler = _providerFactory.GetProvider(providerEnum);
-        if (scrobbler == null)
-            return BadRequest(new { message = "Provider not found" });
-
-        var redirectUri = $"{Request.Scheme}://{Request.Host}/api/scrobbler/config/{provider}/callback";
-        var tokenResult = await scrobbler.ExchangeCodeAsync(callback.Code, redirectUri);
-
-        if (!tokenResult.Success || tokenResult.AccessToken == null)
-            return BadRequest(new { message = tokenResult.ErrorMessage ?? "Token exchange failed" });
-
-        // Delegate encryption + storage to ITokenStorageService
-        await _tokenStorage.StoreTokenResultAsync(userId, providerEnum, tokenResult);
-
+        if (!pending.Done)
+            return BadRequest(new { message = "Waiting for the sign-in to finish." });
+        PendingSignIns.TryRemove(state, out _);
         return Ok(new { connected = true });
     }
 

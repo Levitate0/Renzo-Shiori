@@ -301,6 +301,11 @@ public class AuthMiddleware
                 return true;
         }
 
+        // Tracker sign-in return (AniList/MAL via the static relay page). Opened
+        // in whatever browser did the sign-in, often not one signed in here; it
+        // only accepts a one-time random state this server minted.
+        if (method == "GET" && pathStr == "/api/scrobbler/oauth/return") return true;
+
         // First-user creation (only when no users exist)
         if (method == "POST" && pathStr == "/api/users/first") return true;
 
