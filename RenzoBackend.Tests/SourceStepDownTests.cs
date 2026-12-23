@@ -116,6 +116,24 @@ public class SourceStepDownTests
     }
 
     [Fact]
+    public void A_top_source_that_just_hit_the_paywall_lets_a_free_copy_below_download()
+    {
+        // Our Guild's Idol 68: EZmanga paid (priority 0), Violet Scans free.
+        var ez = Source("EZmanga", 0, "ez|1", storage: false, 68);
+        var violet = Source("Violet", 1, "v|1", storage: false, 68);
+        ez.Chapters[0].IsLocked = true;
+        var series = new SeriesEntity { Sources = [ez, violet] };
+
+        // Not yet tried: the top source still gets its turn.
+        Assert.False(DownloadSourceSelector.Prepare(series, violet, downloadAll: true).Keeps(68));
+        ez.Chapters[0].LockedCheckedAt = DateTime.UtcNow.AddHours(-1);
+        Assert.True(DownloadSourceSelector.Prepare(series, violet, downloadAll: true).Keeps(68));
+        // Once the backoff is up the top source is retried first again.
+        ez.Chapters[0].LockedCheckedAt = DateTime.UtcNow - DownloadsExtensions.PaywallRetryInterval - TimeSpan.FromHours(1);
+        Assert.False(DownloadSourceSelector.Prepare(series, violet, downloadAll: true).Keeps(68));
+    }
+
+    [Fact]
     public void A_stepped_down_top_source_stands_aside_for_the_next_one()
     {
         var health = Health();

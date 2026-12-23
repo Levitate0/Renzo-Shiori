@@ -1327,14 +1327,16 @@ namespace RenzoBackend.Services.Downloads
         }
 
         /// <summary>
-        /// The source said the chapter must be bought. On a chapter handed here
-        /// from another source, try the next one too: this was only ever a
-        /// fallback, and stopping here left the chapter queued nowhere.
+        /// The source said the chapter must be bought: try the next source that
+        /// has it. Only handed-off chapters used to go on, so a chapter paid on
+        /// the top source and free on another was never downloaded at all (Our
+        /// Guild's Idol 68: EZmanga paid, Violet Scans free, retried on EZmanga
+        /// for weeks). PickHandOff skips other paid copies it can't open.
         /// </summary>
         private async Task<JobResult> LockedHereAsync(ChapterDownload ch, string provider, CancellationToken token)
         {
             JobResult locked = await MarkChapterLockedAsync(ch, provider, token).ConfigureAwait(false);
-            if (ch.HandedOff && !ch.ForcedSource
+            if (!ch.ForcedSource
                 && await TryStepDownToNextSourceAsync(ch, Left.Spent, endOfLine: true, token).ConfigureAwait(false) is HandOff.Handed or HandOff.OnDisk)
                 return JobResult.Handled;
             return locked;

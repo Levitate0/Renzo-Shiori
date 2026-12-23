@@ -168,6 +168,7 @@ public static class DownloadSourceSelector
                 return;
             }
 
+            DateTime paidRecently = DateTime.UtcNow - DownloadsExtensions.PaywallRetryInterval;
             foreach (SeriesProviderEntity p in Ordered(series.Sources
                 .Where(p => p.Id == candidate.Id || CanDownloadFrom(p)), steppedDown))
             {
@@ -191,9 +192,12 @@ public static class DownloadSourceSelector
                 bool AboveCutoff(Models.Chapter c) =>
                     downloadAll || p.ContinueAfterChapter == null || c.Number > p.ContinueAfterChapter;
 
+                // A copy that just failed on the paywall won't be retried until the
+                // backoff is up, so it must not make a free copy below wait on it.
                 bool Holds(Models.Chapter c) =>
                     !c.IsDeleted && c.Number.HasValue
                     && AboveCutoff(c)
+                    && !(c.IsLocked && c.LockedCheckedAt > paidRecently)
                     && !(preferFree && (c.IsLocked
                         || RenzoBackend.Extensions.ModelExtensions.IsLockedChapterName(c.Name)));
 
