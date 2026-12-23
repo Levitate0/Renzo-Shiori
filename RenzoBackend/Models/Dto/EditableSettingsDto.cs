@@ -204,9 +204,8 @@ public class EditableSettingsDto
     /// <summary>
     /// Lets a top source's re-download replace a chapter held by a permanent
     /// (storage) source, deleting the permanent file. Off by default. On, it is
-    /// offered to every user, and each still decides for their own series
-    /// (UserPriorityPrefsExtensions.ReplacePermanentCopiesAsync), so the owner
-    /// can allow it for others and keep it off for themselves.
+    /// offered to every user, off for each until they turn it on for their own
+    /// series (UserPriorityPrefsExtensions.ReplacePermanentCopiesAsync).
     /// </summary>
     [JsonPropertyName("replacePermanentCopies")]
     public bool ReplacePermanentCopies

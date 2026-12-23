@@ -559,10 +559,10 @@ function DownloadSettingsSection({
         </div>
         <p className="text-xs text-muted-foreground">
           Off: a chapter from a permanent source is kept even when a higher temporary source
-          has it. On: users get a &ldquo;Replace permanent copies&rdquo; switch (on by default)
-          under Sources &rsaquo; Default Priority Order, so the top source&apos;s copy replaces
-          the permanent file for their series. Your own account has the same switch, so you
-          can offer this to others and keep it off for yourself.
+          has it. On: every user, you included, gets a &ldquo;Replace permanent copies&rdquo;
+          switch under Sources &rsaquo; Default Priority Order. It starts off for everyone; a
+          user who turns it on lets the top source&apos;s copy replace the permanent file for
+          their series.
         </p>
       </div>
 

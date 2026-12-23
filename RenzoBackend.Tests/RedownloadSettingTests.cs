@@ -37,10 +37,11 @@ public class RedownloadSettingTests
     }
 
     [Theory]
-    [InlineData(null, true)]
-    [InlineData("{\"replacePermanentCopies\":false}", false)]
-    [InlineData("{\"replacePermanentCopies\":1}", true)]
-    public void The_owners_own_replace_permanent_pref_defaults_to_on(string? prefs, bool expected)
+    [InlineData(null, false)]
+    [InlineData("{}", false)]
+    [InlineData("{\"replacePermanentCopies\":true}", true)]
+    [InlineData("{\"replacePermanentCopies\":1}", false)]
+    public void The_users_own_replace_permanent_pref_defaults_to_off(string? prefs, bool expected)
         => Assert.Equal(expected, new UserEntity { Preferences = prefs }.GetReplacePermanentCopies());
 
     [Theory]

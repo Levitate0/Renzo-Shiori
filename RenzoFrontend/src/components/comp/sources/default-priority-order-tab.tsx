@@ -159,7 +159,7 @@ export function DefaultPriorityOrderTab() {
   const { data: serverSettings } = useSettings();
   const replaceOffered =
     serverSettings?.replacePermanentCopies === true && serverSettings?.redownloadFromTopSource !== false;
-  const replaceEnabled = prefs.replacePermanentCopies ?? true;
+  const replaceEnabled = prefs.replacePermanentCopies ?? false;
   const [savingReplace, setSavingReplace] = React.useState(false);
 
   const [order, setOrder] = React.useState<string[]>([]);
