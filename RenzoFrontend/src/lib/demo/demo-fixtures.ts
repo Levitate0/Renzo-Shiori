@@ -320,6 +320,7 @@ const settings = (): Settings => ({
   downloadAllChapters: true,
   autoDownloadNewChapters: true,
   redownloadFromTopSource: true,
+  replacePermanentCopies: false,
   libraryScanIntervalHours: 24,
 });
 

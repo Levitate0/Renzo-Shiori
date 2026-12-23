@@ -1067,6 +1067,8 @@ namespace RenzoBackend.Services.Series
             // setting) keeps the highest-priority copy and deletes the rest, so
             // the chapter never has a readable gap while the replacement waits.
             bool redownloadEnabled = await UserPriorityPrefsExtensions.RedownloadFromTopSourceAsync(_db, _settings, series.OwnerId, token).ConfigureAwait(false);
+            bool replacePermanent = redownloadEnabled
+                && await UserPriorityPrefsExtensions.ReplacePermanentCopiesAsync(_db, _settings, series.OwnerId, token).ConfigureAwait(false);
             // Queued even from a source that has just failed: the download job
             // keeps an upgrade waiting on it until its re-check (it is not handed
             // on, since another source has the chapter already), and nothing
@@ -1092,8 +1094,9 @@ namespace RenzoBackend.Services.Series
                         .Min();
                     if (holderPriority == null || holderPriority.Value <= serie.Priority)
                         continue; // not downloaded anywhere, or an equal/better copy already exists
-                    // A permanent source's copy is not replaced by a temporary one (see QueuePriorityUpgradesAsync).
-                    if (!serie.IsStorage && series.Sources.Any(sp => sp.IsStorage && !sp.IsUninstalled
+                    // A permanent source's copy is not replaced by a temporary one
+                    // unless the server and the owner both allow it (see QueuePriorityUpgradesAsync).
+                    if (!replacePermanent && !serie.IsStorage && series.Sources.Any(sp => sp.IsStorage && !sp.IsUninstalled
                             && sp.Chapters.Any(c => c.Number == pc.ParsedNumber && !c.IsDeleted && !string.IsNullOrEmpty(c.Filename))))
                         continue;
                     upgrades.Add(pc);
@@ -1378,7 +1381,9 @@ namespace RenzoBackend.Services.Series
                 return 0;
             // A permanent (storage) source's copy is not replaced by a temporary
             // source's: the post-download dedup would delete the permanent copy.
-            HashSet<decimal> storageHeld = series.Sources
+            // The "Replace permanent copies" switches (server, then the owner's) lift that.
+            bool replacePermanent = await UserPriorityPrefsExtensions.ReplacePermanentCopiesAsync(_db, _settings, series.OwnerId, token).ConfigureAwait(false);
+            HashSet<decimal> storageHeld = replacePermanent ? [] : series.Sources
                 .Where(sp => !sp.IsUninstalled && sp.IsStorage)
                 .SelectMany(sp => sp.Chapters
                     .Where(c => c.Number != null && !c.IsDeleted && !string.IsNullOrEmpty(c.Filename))

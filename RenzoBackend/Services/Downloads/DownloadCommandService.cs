@@ -325,7 +325,11 @@ namespace RenzoBackend.Services.Downloads
                         _db.Touch(u, a => a.Chapters);
                     await _db.SaveChangesAsync(token).ConfigureAwait(false);
                 }
-                if (providerr.IsStorage)
+                // With "replace permanent copies" on, a storage download is deduped
+                // by priority like any other (below), so it can't delete the top
+                // source's copy that replaced it.
+                bool replacePermanent = await UserPriorityPrefsExtensions.ReplacePermanentCopiesAsync(_db, _settings, s.OwnerId, token).ConfigureAwait(false);
+                if (providerr.IsStorage && !replacePermanent)
                 {
                     List<Models.Chapter> chapters = s.Sources.Where(a => !a.IsDisabled && !a.IsUninstalled && !a.IsStorage)
                         .SelectMany(a => a.Chapters).Where(c => c.Number == ch.Chapter.ParsedNumber && !string.IsNullOrEmpty(c.Filename)).ToList();
@@ -360,7 +364,8 @@ namespace RenzoBackend.Services.Downloads
                 }
                 else
                 {
-                    // A remote (non-permanent) source finished this chapter. Enforce
+                    // A remote source finished this chapter (or a storage one, when
+                    // permanent copies may be replaced). Enforce
                     // "one downloaded file per chapter": if any OTHER source already
                     // holds it, keep the permanent (storage) copy when present — else
                     // keep this fresh one — and delete the rest. Prevents duplicate
@@ -383,7 +388,11 @@ namespace RenzoBackend.Services.Downloads
                         (SeriesProviderEntity prov, Models.Chapter chap) keep;
                         if (redownloadEnabled)
                         {
-                            keep = dupes
+                            // A permanent copy is kept unless replacing it is allowed.
+                            var pool = replacePermanent || !dupes.Any(x => x.prov.IsStorage)
+                                ? dupes
+                                : dupes.Where(x => x.prov.IsStorage).ToList();
+                            keep = pool
                                 .OrderBy(x => x.prov.Priority)
                                 .ThenByDescending(x => x.prov.IsStorage)
                                 .ThenByDescending(x => x.prov.Id == providerr.Id)

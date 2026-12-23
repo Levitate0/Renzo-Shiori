@@ -16,6 +16,8 @@ export interface PriorityPrefs {
   defaultSourcePriorityOrder?: string[];
   /** Re-download a chapter when a higher-priority source newly gains it. */
   redownloadFromHigherPrioritySources?: boolean;
+  /** Let the top source replace a permanent source's copy (only when the server offers it). */
+  replacePermanentCopies?: boolean;
 }
 
 export function parsePriorityPrefs(json?: string | null): PriorityPrefs {
@@ -31,6 +33,8 @@ export function parsePriorityPrefs(json?: string | null): PriorityPrefs {
         typeof p.redownloadFromHigherPrioritySources === "boolean"
           ? p.redownloadFromHigherPrioritySources
           : undefined,
+      replacePermanentCopies:
+        typeof p.replacePermanentCopies === "boolean" ? p.replacePermanentCopies : undefined,
     };
   } catch {
     return {};

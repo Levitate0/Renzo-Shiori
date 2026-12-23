@@ -202,6 +202,23 @@ public class EditableSettingsDto
     internal bool RedownloadFromTopSourceSent => _redownloadFromTopSourceSent;
 
     /// <summary>
+    /// Lets a top source's re-download replace a chapter held by a permanent
+    /// (storage) source, deleting the permanent file. Off by default. On, it is
+    /// offered to every user, and each still decides for their own series
+    /// (UserPriorityPrefsExtensions.ReplacePermanentCopiesAsync), so the owner
+    /// can allow it for others and keep it off for themselves.
+    /// </summary>
+    [JsonPropertyName("replacePermanentCopies")]
+    public bool ReplacePermanentCopies
+    {
+        get => _replacePermanentCopies;
+        set { _replacePermanentCopies = value; _replacePermanentCopiesSent = true; }
+    }
+    private bool _replacePermanentCopies;
+    private bool _replacePermanentCopiesSent;
+    internal bool ReplacePermanentCopiesSent => _replacePermanentCopiesSent;
+
+    /// <summary>
     /// Rolling library scan interval in hours (clamped 3–12): how often the whole
     /// library is checked for new chapters, independent of per-title schedules.
     /// </summary>

@@ -30,6 +30,7 @@ import { verticalSortableConstraints } from "@/lib/utils/dnd-constraints";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useProviders } from "@/lib/api/hooks/useProviders";
+import { useSettings } from "@/lib/api/hooks/useSettings";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
 import { userService } from "@/lib/api/services/userService";
@@ -154,6 +155,12 @@ export function DefaultPriorityOrderTab() {
   const isConfigured = savedOrder.length > 0;
   const redownloadEnabled = prefs.redownloadFromHigherPrioritySources ?? true;
   const [savingRedownload, setSavingRedownload] = React.useState(false);
+  // Shown only while the owner offers it (Server Settings), and upgrades are on.
+  const { data: serverSettings } = useSettings();
+  const replaceOffered =
+    serverSettings?.replacePermanentCopies === true && serverSettings?.redownloadFromTopSource !== false;
+  const replaceEnabled = prefs.replacePermanentCopies ?? true;
+  const [savingReplace, setSavingReplace] = React.useState(false);
 
   const [order, setOrder] = React.useState<string[]>([]);
   const [initialized, setInitialized] = React.useState(false);
@@ -237,6 +244,20 @@ export function DefaultPriorityOrderTab() {
     }
   };
 
+  const handleReplace = async (on: boolean) => {
+    setSavingReplace(true);
+    try {
+      await userService.updateMe({
+        preferences: mergePriorityPrefs(null, { replacePermanentCopies: on }),
+      });
+      await refreshAuth();
+    } catch {
+      toast({ variant: "destructive", title: "Failed to save the setting" });
+    } finally {
+      setSavingReplace(false);
+    }
+  };
+
   const handleReset = () => {
     setOrder(isConfigured ? buildWorkingOrder(savedOrder, installedNames) : []);
   };
@@ -317,6 +338,21 @@ export function DefaultPriorityOrderTab() {
               owner allows it in Server Settings.
             </label>
           </div>
+          {replaceOffered && (
+            <div className="flex items-start gap-2 pt-2">
+              <Switch
+                id="replace-permanent-copies"
+                checked={replaceEnabled}
+                disabled={savingReplace || !redownloadEnabled}
+                onCheckedChange={handleReplace}
+              />
+              <label htmlFor="replace-permanent-copies" className="text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">Replace permanent copies</span>
+                {" "}&mdash; also re-download a chapter you have from a permanent source when a
+                higher temporary source has it, and remove the permanent file.
+              </label>
+            </div>
+          )}
         </div>
       </div>
 

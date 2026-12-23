@@ -545,6 +545,27 @@ function DownloadSettingsSection({
         </p>
       </div>
 
+      <div className="space-y-2 border-b pb-4">
+        <div className="flex items-center space-x-2">
+          <Switch
+            id="replace-permanent-copies-server"
+            checked={localSettings.replacePermanentCopies === true}
+            disabled={localSettings.redownloadFromTopSource === false}
+            onCheckedChange={(checked) =>
+              setLocalSettings((prev) => ({ ...prev, replacePermanentCopies: checked }))
+            }
+          />
+          <Label htmlFor="replace-permanent-copies-server">Let the top source replace permanent copies</Label>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Off: a chapter from a permanent source is kept even when a higher temporary source
+          has it. On: users get a &ldquo;Replace permanent copies&rdquo; switch (on by default)
+          under Sources &rsaquo; Default Priority Order, so the top source&apos;s copy replaces
+          the permanent file for their series. Your own account has the same switch, so you
+          can offer this to others and keep it off for yourself.
+        </p>
+      </div>
+
       <div className="grid gap-4 md:grid-cols-2">
         {" "}
         <div>

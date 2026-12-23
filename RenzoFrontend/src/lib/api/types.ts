@@ -78,6 +78,8 @@ export interface Settings {
   autoDownloadNewChapters?: boolean;
   /** Owner switch for re-downloading from a higher-priority source. Absent (older servers) = on. */
   redownloadFromTopSource?: boolean;
+  /** Owner: offer "replace permanent copies" to users (each still opts out for their own series). Off by default. */
+  replacePermanentCopies?: boolean;
   /** Rolling library scan interval in hours (3-12). */
   libraryScanIntervalHours: number;
   // The redownload-on-upgrade toggle and the default source-priority order

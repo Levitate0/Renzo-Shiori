@@ -82,6 +82,8 @@ public class SettingsDto : EditableSettingsDto
         // A client older than the switch doesn't send it; keep the stored value.
         if (!RedownloadFromTopSourceSent)
             RedownloadFromTopSource = stored.RedownloadFromTopSource;
+        if (!ReplacePermanentCopiesSent)
+            ReplacePermanentCopies = stored.ReplacePermanentCopies;
     }
 
     private static string Kept(string? sent, string? username, string? stored) =>

@@ -51,6 +51,33 @@ public static class UserPriorityPrefsExtensions
         return owner?.GetRedownloadFromHigherPrioritySources() ?? true;
     }
 
+    private const string ReplacePermanentKey = "replacePermanentCopies";
+
+    /// <summary>The user's own "replace permanent copies" choice: on unless
+    /// they turned it off, and only used when the server offers it.</summary>
+    public static bool GetReplacePermanentCopies(this UserEntity user)
+        => Bool(user.Preferences, ReplacePermanentKey, true);
+
+    /// <summary>
+    /// Whether a top source may replace a permanent (storage) source's copy for
+    /// a series owned by <paramref name="ownerId"/>: upgrades must be on
+    /// (<see cref="RedownloadFromTopSourceAsync"/>), the server must offer it,
+    /// and the owner must not have turned it off. Ownerless series: the server.
+    /// </summary>
+    public static async Task<bool> ReplacePermanentCopiesAsync(RenzoBackend.Data.AppDbContext db,
+        RenzoBackend.Services.Settings.SettingsService settings, Guid ownerId, CancellationToken token)
+    {
+        if (!(await settings.GetSettingsAsync(token).ConfigureAwait(false)).ReplacePermanentCopies)
+            return false;
+        if (!await RedownloadFromTopSourceAsync(db, settings, ownerId, token).ConfigureAwait(false))
+            return false;
+        if (ownerId == Guid.Empty)
+            return true;
+        UserEntity? owner = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions
+            .FirstOrDefaultAsync(db.Users, u => u.Id == ownerId, token).ConfigureAwait(false);
+        return owner?.GetReplacePermanentCopies() ?? true;
+    }
+
     /// <summary>Merges the given field(s) into the user's preferences JSON and
     /// returns the new blob string to assign to <see cref="UserEntity.Preferences"/>
     /// — every other key already present (theme, onboarding, ...) is preserved

@@ -22,6 +22,27 @@ public class RedownloadSettingTests
         Assert.True(sent.RedownloadFromTopSource);
     }
 
+    [Fact]
+    public void Replace_permanent_copies_is_off_by_default_and_survives_an_old_client_save()
+    {
+        Assert.False(new SettingsDto().ReplacePermanentCopies);
+        var stored = new SettingsDto { ReplacePermanentCopies = true };
+        SettingsDto old = JsonSerializer.Deserialize<SettingsDto>("{\"autoDownloadNewChapters\":true}")!;
+        old.KeepStoredSecrets(stored);
+        Assert.True(old.ReplacePermanentCopies);
+
+        SettingsDto sent = JsonSerializer.Deserialize<SettingsDto>("{\"replacePermanentCopies\":false}")!;
+        sent.KeepStoredSecrets(stored);
+        Assert.False(sent.ReplacePermanentCopies);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("{\"replacePermanentCopies\":false}", false)]
+    [InlineData("{\"replacePermanentCopies\":1}", true)]
+    public void The_owners_own_replace_permanent_pref_defaults_to_on(string? prefs, bool expected)
+        => Assert.Equal(expected, new UserEntity { Preferences = prefs }.GetReplacePermanentCopies());
+
     [Theory]
     [InlineData(null, true)]
     [InlineData("{}", true)]
