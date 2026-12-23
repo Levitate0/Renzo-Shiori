@@ -947,6 +947,11 @@ namespace RenzoBackend.Services.Series
                                         // only to pace retries against a paywall.
                                         existing.LockedCheckedAt = null;
                                         changed = true;
+                                        // New to this source as far as downloads go: it may
+                                        // now replace a copy taken from a lower source.
+                                        if (chapterData.FirstOrDefault(p => p.ParsedNumber == st.Number) is { } freed
+                                            && !newlyGained.Contains(freed))
+                                            newlyGained.Add(freed);
                                     }
                                     // The title captured at discovery keeps whatever lock
                                     // marker the source used ("🔒 Chapter 35") even after
@@ -1058,12 +1063,10 @@ namespace RenzoBackend.Services.Series
             // lower-priority source — queue a replacement download from this
             // better source, bypassing the "already downloaded" filter above. The
             // old file is deliberately left in place: when the new download
-            // completes, the post-download dedup (gated on the same per-user
+            // completes, the post-download dedup (gated on the same
             // setting) keeps the highest-priority copy and deletes the rest, so
             // the chapter never has a readable gap while the replacement waits.
-            bool redownloadEnabled = series.OwnerId != Guid.Empty
-                && (await _db.Users.FirstOrDefaultAsync(u => u.Id == series.OwnerId, token).ConfigureAwait(false))
-                    ?.GetRedownloadFromHigherPrioritySources() == true;
+            bool redownloadEnabled = await UserPriorityPrefsExtensions.RedownloadFromTopSourceAsync(_db, _settings, series.OwnerId, token).ConfigureAwait(false);
             // Queued even from a source that has just failed: the download job
             // keeps an upgrade waiting on it until its re-check (it is not handed
             // on, since another source has the chapter already), and nothing
@@ -1340,15 +1343,13 @@ namespace RenzoBackend.Services.Series
             if (series == null || series.PauseDownloads)
                 return 0;
 
-            if (series.OwnerId == Guid.Empty)
-                return 0;
-            UserEntity? owner = await _db.Users.FirstOrDefaultAsync(u => u.Id == series.OwnerId, token).ConfigureAwait(false);
             // "Prioritize free chapters" implies this pass for the series that have
-            // it on, regardless of the user-wide setting: standing aside for a free
+            // it on, regardless of the redownload setting: standing aside for a free
             // copy is only half the deal — the other half is coming back for the
             // preferred source's copy once it is free there too. The locked-chapter
             // skip below is what makes "once it is free" the trigger.
-            if (owner == null || !(owner.GetRedownloadFromHigherPrioritySources() || series.PrioritizeFreeChapters))
+            if (!(series.PrioritizeFreeChapters
+                  || await UserPriorityPrefsExtensions.RedownloadFromTopSourceAsync(_db, _settings, series.OwnerId, token).ConfigureAwait(false)))
                 return 0;
 
             // Shared with the download-source choice — change one, change all.
@@ -1459,8 +1460,8 @@ namespace RenzoBackend.Services.Series
             user.Preferences = user.SetPriorityPrefs(enabled: true);
             await _db.SaveChangesAsync(token).ConfigureAwait(false);
 
-            // Now that the setting is on, actually queue the re-downloads for
-            // every series whose ranking just changed.
+            // Now that the setting is on, queue the re-downloads for every series
+            // whose ranking just changed (none if the server has it off).
             int chaptersQueued = 0;
             foreach (Guid id in changedIds)
                 chaptersQueued += await QueuePriorityUpgradesAsync(id, token).ConfigureAwait(false);

@@ -182,6 +182,16 @@ public class EditableSettingsDto
     public bool AutoDownloadNewChapters { get; set; } = true;
 
     /// <summary>
+    /// When a chapter's file came from a lower-priority source and a higher one
+    /// has it (free), download it again from the higher one and drop the old
+    /// copy. The server operator's switch (it is their storage), on by default;
+    /// when on, each user can still turn it off for their own series
+    /// (UserPriorityPrefsExtensions).
+    /// </summary>
+    [JsonPropertyName("redownloadFromTopSource")]
+    public bool RedownloadFromTopSource { get; set; } = true;
+
+    /// <summary>
     /// Rolling library scan interval in hours (clamped 3–12): how often the whole
     /// library is checked for new chapters, independent of per-title schedules.
     /// </summary>

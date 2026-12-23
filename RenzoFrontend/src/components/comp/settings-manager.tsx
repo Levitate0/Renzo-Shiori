@@ -526,6 +526,25 @@ function DownloadSettingsSection({
         </p>
       </div>
 
+      <div className="space-y-2 border-b pb-4">
+        <div className="flex items-center space-x-2">
+          <Switch
+            id="redownload-from-top-source-server"
+            checked={localSettings.redownloadFromTopSource !== false}
+            onCheckedChange={(checked) =>
+              setLocalSettings((prev) => ({ ...prev, redownloadFromTopSource: checked }))
+            }
+          />
+          <Label htmlFor="redownload-from-top-source-server">Re-download from the top source</Label>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          When a chapter on disk came from a lower-priority source and a higher one has it
+          free, download it again from the higher one and remove the old copy. This uses
+          extra bandwidth and briefly extra storage. While it is on, each user can still
+          turn it off for their own series under Sources &rsaquo; Default Priority Order.
+        </p>
+      </div>
+
       <div className="grid gap-4 md:grid-cols-2">
         {" "}
         <div>

@@ -367,15 +367,13 @@ namespace RenzoBackend.Services.Downloads
                         .ToList();
                     if (dupes.Count > 1)
                     {
-                        // Winner: with priority upgrades enabled for this series' owner
-                        // (per-user, see UserPriorityPrefsExtensions), the per-series
+                        // Winner: with priority upgrades enabled (server switch, then
+                        // the owner's own; UserPriorityPrefsExtensions), the per-series
                         // source Priority decides (0 = top; ties → storage copy, then
                         // the copy that just finished). Otherwise the long-standing
                         // rule: a storage source's copy if one exists, else the row we
                         // just completed on this provider.
-                        bool redownloadEnabled = s.OwnerId != Guid.Empty
-                            && (await _db.Users.FirstOrDefaultAsync(u => u.Id == s.OwnerId, token).ConfigureAwait(false))
-                                ?.GetRedownloadFromHigherPrioritySources() == true;
+                        bool redownloadEnabled = await UserPriorityPrefsExtensions.RedownloadFromTopSourceAsync(_db, _settings, s.OwnerId, token).ConfigureAwait(false);
                         (SeriesProviderEntity prov, Models.Chapter chap) keep;
                         if (redownloadEnabled)
                         {

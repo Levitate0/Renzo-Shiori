@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import {
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   GripVertical,
@@ -29,6 +28,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { verticalSortableConstraints } from "@/lib/utils/dnd-constraints";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { useProviders } from "@/lib/api/hooks/useProviders";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
@@ -152,7 +152,8 @@ export function DefaultPriorityOrderTab() {
   const prefs = React.useMemo(() => parsePriorityPrefs(user?.preferences), [user?.preferences]);
   const savedOrder = prefs.defaultSourcePriorityOrder ?? [];
   const isConfigured = savedOrder.length > 0;
-  const redownloadEnabled = prefs.redownloadFromHigherPrioritySources ?? false;
+  const redownloadEnabled = prefs.redownloadFromHigherPrioritySources ?? true;
+  const [savingRedownload, setSavingRedownload] = React.useState(false);
 
   const [order, setOrder] = React.useState<string[]>([]);
   const [initialized, setInitialized] = React.useState(false);
@@ -222,6 +223,20 @@ export function DefaultPriorityOrderTab() {
     }
   };
 
+  const handleRedownload = async (on: boolean) => {
+    setSavingRedownload(true);
+    try {
+      await userService.updateMe({
+        preferences: mergePriorityPrefs(null, { redownloadFromHigherPrioritySources: on }),
+      });
+      await refreshAuth();
+    } catch {
+      toast({ variant: "destructive", title: "Failed to save the setting" });
+    } finally {
+      setSavingRedownload(false);
+    }
+  };
+
   const handleReset = () => {
     setOrder(isConfigured ? buildWorkingOrder(savedOrder, installedNames) : []);
   };
@@ -288,12 +303,20 @@ export function DefaultPriorityOrderTab() {
             below only saves this ranking; nothing changes on any series until
             you also use <strong>Apply to All</strong>.
           </p>
-          {redownloadEnabled && (
-            <p className="flex items-center gap-1.5 pt-1 text-xs font-medium text-primary/90">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Redownload-on-upgrade is currently ON for your series.
-            </p>
-          )}
+          <div className="flex items-start gap-2 pt-2">
+            <Switch
+              id="redownload-from-top-source"
+              checked={redownloadEnabled}
+              disabled={savingRedownload}
+              onCheckedChange={handleRedownload}
+            />
+            <label htmlFor="redownload-from-top-source" className="text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">Re-download from the top source</span>
+              {" "}&mdash; when a chapter you have came from a lower source and a higher one
+              has it free, download it again from the higher one. Only while the server
+              owner allows it in Server Settings.
+            </label>
+          </div>
         </div>
       </div>
 

@@ -453,6 +453,7 @@ namespace RenzoBackend.Services.Settings
                 SmtpFromAddress = settings.SmtpFromAddress,
                 DownloadAllChapters = settings.DownloadAllChapters,
                 AutoDownloadNewChapters = settings.AutoDownloadNewChapters,
+                RedownloadFromTopSource = settings.RedownloadFromTopSource,
                 LibraryScanIntervalHours = settings.LibraryScanIntervalHours,
             };
 
@@ -510,6 +511,7 @@ namespace RenzoBackend.Services.Settings
                 SmtpFromAddress = ed.SmtpFromAddress,
                 DownloadAllChapters = ed.DownloadAllChapters,
                 AutoDownloadNewChapters = ed.AutoDownloadNewChapters,
+                RedownloadFromTopSource = ed.RedownloadFromTopSource,
                 LibraryScanIntervalHours = ed.LibraryScanIntervalHours,
             };
             set.StorageFolder = _config["StorageFolder"] ?? string.Empty;

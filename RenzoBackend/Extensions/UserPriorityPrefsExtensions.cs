@@ -28,11 +28,28 @@ public static class UserPriorityPrefsExtensions
         return [];
     }
 
-    /// <summary>Whether this user's series should re-download a chapter when a
-    /// higher-priority source newly gains it. Temporary/manual today — flipped
-    /// on by "Apply to All" once the user has a default order set up.</summary>
+    /// <summary>Whether this user's series re-download a chapter from a
+    /// higher-priority source that has it. On unless the user turned it off
+    /// (owner, 2026-12-23), and only ever used when the server allows it.</summary>
     public static bool GetRedownloadFromHigherPrioritySources(this UserEntity user)
-        => Parse(user.Preferences)?[EnabledKey]?.GetValue<bool?>() ?? false;
+        => Parse(user.Preferences)?[EnabledKey]?.GetValue<bool?>() ?? true;
+
+    /// <summary>
+    /// Priority upgrades for a series owned by <paramref name="ownerId"/>: the
+    /// server's switch first (it is the operator's storage), then the owner's
+    /// own choice. An ownerless series follows the server alone.
+    /// </summary>
+    public static async Task<bool> RedownloadFromTopSourceAsync(RenzoBackend.Data.AppDbContext db,
+        RenzoBackend.Services.Settings.SettingsService settings, Guid ownerId, CancellationToken token)
+    {
+        if (!(await settings.GetSettingsAsync(token).ConfigureAwait(false)).RedownloadFromTopSource)
+            return false;
+        if (ownerId == Guid.Empty)
+            return true;
+        UserEntity? owner = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions
+            .FirstOrDefaultAsync(db.Users, u => u.Id == ownerId, token).ConfigureAwait(false);
+        return owner?.GetRedownloadFromHigherPrioritySources() ?? true;
+    }
 
     /// <summary>Merges the given field(s) into the user's preferences JSON and
     /// returns the new blob string to assign to <see cref="UserEntity.Preferences"/>

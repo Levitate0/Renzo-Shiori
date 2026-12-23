@@ -12,10 +12,15 @@ namespace RenzoBackend.Services.Daily
         private readonly AppDbContext _db;
         private readonly ILogger _logger;
         private readonly IConfiguration _configuration;
+        private readonly Series.SeriesCommandService _series;
+        private readonly SettingsService _settings;
 
-        public DailyService(AppDbContext db, ILogger<DailyService> logger, IConfiguration configuration)
+        public DailyService(AppDbContext db, ILogger<DailyService> logger, IConfiguration configuration, Series.SeriesCommandService series,
+            SettingsService settings)
         {
             _db = db;
+            _series = series;
+            _settings = settings;
             _logger = logger;
             _configuration = configuration;
   
@@ -28,6 +33,7 @@ namespace RenzoBackend.Services.Daily
             await CleanupOldCompletedEnqueueAsync(token).ConfigureAwait(false);
             await RefreshQueryPlannerStatisticsAsync(token).ConfigureAwait(false);
             await RequeueUnlockedChaptersAsync(token).ConfigureAwait(false);
+            await QueueMissedPriorityUpgradesAsync(token).ConfigureAwait(false);
             _logger.LogInformation("Daily maintenance tasks completed.");
             return JobResult.Success;
 
@@ -94,6 +100,37 @@ namespace RenzoBackend.Services.Daily
             catch (Exception e)
             {
                 _logger.LogWarning(e, "Failed to re-queue unlocked chapters.");
+            }
+        }
+
+        /// <summary>
+        /// Upgrades the scans don't see. A scan only upgrades a chapter it finds for
+        /// the first time, so one listed paid on the preferred source, downloaded
+        /// from a lower one, then made free there (EZmanga, Violet Scans) kept the
+        /// lower copy forever: 484 such chapters on 2026-12-23. The per-series pass
+        /// checks the owner's setting and every lock itself.
+        /// </summary>
+        public async Task QueueMissedPriorityUpgradesAsync(CancellationToken token = default)
+        {
+            try
+            {
+                // Automatic, so it stops with "Auto-download new chapters" like the scan's upgrades.
+                if (!(await _settings.GetSettingsAsync(token).ConfigureAwait(false)).AutoDownloadNewChapters)
+                    return;
+                List<Guid> ids = await _db.Series.AsNoTracking().Where(s => !s.PauseDownloads)
+                    .Select(s => s.Id).ToListAsync(token).ConfigureAwait(false);
+                int queued = 0;
+                foreach (Guid id in ids)
+                {
+                    queued += await _series.QueuePriorityUpgradesAsync(id, token).ConfigureAwait(false);
+                    _db.ChangeTracker.Clear(); // every series' chapter lists would stay loaded otherwise
+                }
+                if (queued > 0)
+                    _logger.LogInformation("Queued {Count} priority upgrade(s) the scans had missed.", queued);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                _logger.LogWarning(e, "Failed to queue missed priority upgrades.");
             }
         }
 

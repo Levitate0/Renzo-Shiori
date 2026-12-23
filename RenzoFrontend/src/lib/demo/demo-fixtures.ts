@@ -319,6 +319,7 @@ const settings = (): Settings => ({
   smtpFromAddress: "",
   downloadAllChapters: true,
   autoDownloadNewChapters: true,
+  redownloadFromTopSource: true,
   libraryScanIntervalHours: 24,
 });
 
