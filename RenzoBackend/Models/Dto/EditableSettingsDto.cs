@@ -189,7 +189,17 @@ public class EditableSettingsDto
     /// (UserPriorityPrefsExtensions).
     /// </summary>
     [JsonPropertyName("redownloadFromTopSource")]
-    public bool RedownloadFromTopSource { get; set; } = true;
+    public bool RedownloadFromTopSource
+    {
+        get => _redownloadFromTopSource;
+        set { _redownloadFromTopSource = value; _redownloadFromTopSourceSent = true; }
+    }
+    private bool _redownloadFromTopSource = true;
+    // A field, not a property: SettingsService persists every property.
+    // False after binding a request from a client that predates the setting,
+    // whose save must keep the stored value instead of resetting it to on.
+    private bool _redownloadFromTopSourceSent;
+    internal bool RedownloadFromTopSourceSent => _redownloadFromTopSourceSent;
 
     /// <summary>
     /// Rolling library scan interval in hours (clamped 3–12): how often the whole

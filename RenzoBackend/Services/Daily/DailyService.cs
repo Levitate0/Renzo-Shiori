@@ -110,6 +110,8 @@ namespace RenzoBackend.Services.Daily
         /// lower copy forever: 484 such chapters on 2026-12-23. The per-series pass
         /// checks the owner's setting and every lock itself.
         /// </summary>
+        private const int UpgradesPerSourcePerDay = 50;
+
         public async Task QueueMissedPriorityUpgradesAsync(CancellationToken token = default)
         {
             try
@@ -120,9 +122,21 @@ namespace RenzoBackend.Services.Daily
                 List<Guid> ids = await _db.Series.AsNoTracking().Where(s => !s.PauseDownloads)
                     .Select(s => s.Id).ToListAsync(token).ConfigureAwait(false);
                 int queued = 0;
+                // Low priority and a daily cap per source: the first pass found
+                // thousands, which would have held back new chapters for days.
+                var budget = new Dictionary<string, int>();
+                foreach (string p in await _db.SeriesProviders.AsNoTracking().Select(p => p.Provider).Distinct().ToListAsync(token).ConfigureAwait(false))
+                    budget[p] = UpgradesPerSourcePerDay;
                 foreach (Guid id in ids)
                 {
-                    queued += await _series.QueuePriorityUpgradesAsync(id, token).ConfigureAwait(false);
+                    try
+                    {
+                        queued += await _series.QueuePriorityUpgradesAsync(id, token, budget).ConfigureAwait(false);
+                    }
+                    catch (Exception e) when (e is not OperationCanceledException)
+                    {
+                        _logger.LogWarning(e, "Priority upgrades failed for series {SeriesId}; continuing.", id);
+                    }
                     _db.ChangeTracker.Clear(); // every series' chapter lists would stay loaded otherwise
                 }
                 if (queued > 0)

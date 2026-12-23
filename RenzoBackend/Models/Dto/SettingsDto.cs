@@ -79,6 +79,9 @@ public class SettingsDto : EditableSettingsDto
     {
         SmtpPassword = Kept(SmtpPassword, SmtpUsername, stored.SmtpPassword);
         SocksProxyPassword = Kept(SocksProxyPassword, SocksProxyUsername, stored.SocksProxyPassword);
+        // A client older than the switch doesn't send it; keep the stored value.
+        if (!RedownloadFromTopSourceSent)
+            RedownloadFromTopSource = stored.RedownloadFromTopSource;
     }
 
     private static string Kept(string? sent, string? username, string? stored) =>

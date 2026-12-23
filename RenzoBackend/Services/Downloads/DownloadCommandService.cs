@@ -289,6 +289,10 @@ namespace RenzoBackend.Services.Downloads
                 // has on disk. IsLocked previously only ever got set to true (by
                 // LockedChapterSupplementService) and nothing ever cleared it, so
                 // purchased/downloaded chapters stayed "Locked" forever.
+                // Only a paid copy proves a purchase; a free one says nothing about
+                // the other sources' paid copies (they were shown free, then re-tried).
+                bool provedPurchase = cha.IsLocked || ModelExtensions.IsLockedChapterName(cha.Name)
+                    || ModelExtensions.IsLockedChapterName(ch.Chapter.Name);
                 cha.IsLocked = false;
                 cha.GaveUpAt = null;
                 cha.GiveUpCount = 0;
@@ -299,7 +303,9 @@ namespace RenzoBackend.Services.Downloads
                 await _db.SaveChangesAsync(token).ConfigureAwait(false);
 
                 Models.Database.SeriesEntity s = await _db.Series.Include(a => a.Sources).Where(a => a.Id == providerr.SeriesId).FirstAsync(token);
-                List<SeriesProviderEntity> unlocked = UnlockOnOtherSources(s.Sources, providerr.Id, ch.Chapter.ParsedNumber);
+                List<SeriesProviderEntity> unlocked = provedPurchase
+                    ? UnlockOnOtherSources(s.Sources, providerr.Id, ch.Chapter.ParsedNumber)
+                    : [];
                 // It downloaded: no source's scan needs to hold it back any more.
                 foreach (SeriesProviderEntity o in s.Sources.Where(o => o.Id != providerr.Id))
                 {
@@ -1119,7 +1125,7 @@ namespace RenzoBackend.Services.Downloads
         /// <returns>Job result</returns>
         /// <param name="replaceWaiting">A user's own re-download: replaces a job waiting under the same key (JobManagementService.EnqueueJobAsync).</param>
         public async Task<JobResult> QueueChapterDownloadsAsync(SeriesProviderEntity serie, List<ChapterDownload> chaps, CancellationToken token = default,
-            bool replaceWaiting = false)
+            bool replaceWaiting = false, Priority priority = Priority.Normal)
         {
             string scanlator = string.Empty;
             if (!string.IsNullOrEmpty(serie.Scanlator) && serie.Scanlator != serie.Provider)
@@ -1143,7 +1149,7 @@ namespace RenzoBackend.Services.Downloads
                     // first wins; the loser's queue attempt is silently skipped.
                     string key = $"{ch.SeriesId}|{ch.Chapter.ParsedNumber.FormatDecimal()}";
                     string groupKey = $"{ch.ProviderName}";
-                    await _jobManagementService.EnqueueJobAsync(JobType.Download, ch, Priority.Normal, key, groupKey, ch.SeriesId.ToString(), "Downloads", token, replaceWaiting).ConfigureAwait(false);
+                    await _jobManagementService.EnqueueJobAsync(JobType.Download, ch, priority, key, groupKey, ch.SeriesId.ToString(), "Downloads", token, replaceWaiting).ConfigureAwait(false);
                 }
             }
             return JobResult.Success;

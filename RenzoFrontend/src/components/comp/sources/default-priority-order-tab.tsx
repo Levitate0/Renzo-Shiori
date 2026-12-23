@@ -131,8 +131,8 @@ function SortableProviderRow({
  * commit" model as the per-series order), so dragging through a full reorder
  * doesn't fire a save per step. Apply only saves the ranking; it does NOT
  * touch any series. "Apply to All" is the separate, bigger action that pushes
- * this ranking onto every series you own AND turns on the redownload-on-
- * upgrade system for you — see its own confirmation dialog below.
+ * this ranking onto every series you own — see its own confirmation dialog
+ * below. The re-download switch is separate and saved on its own.
  */
 export function DefaultPriorityOrderTab() {
   const { user, refreshAuth } = useAuth();
@@ -242,8 +242,8 @@ export function DefaultPriorityOrderTab() {
   };
 
   // Applies the SAVED order (not the unsaved local buffer — press Apply
-  // first if you've been rearranging) to every series you own, and turns on
-  // the redownload-on-upgrade system for you. This is the "go live" action.
+  // first if you've been rearranging) to every series you own, queueing the
+  // upgrades that follows from. This is the "go live" action.
   const handleApplyToAll = async () => {
     if (dirty) {
       toast({
@@ -265,7 +265,7 @@ export function DefaultPriorityOrderTab() {
         description: `${result.seriesReordered} of ${result.seriesConsidered} series reordered` +
           (result.seriesAdopted > 0 ? `, ${result.seriesAdopted} series adopted` : "") +
           (result.chaptersQueued > 0 ? `, ${result.chaptersQueued} chapter re-download(s) queued` : "") +
-          ". Redownload-on-upgrade is now on for you.",
+          ".",
       });
     } catch (err) {
       toast({
@@ -371,7 +371,7 @@ export function DefaultPriorityOrderTab() {
             size="sm"
             onClick={() => void handleApplyToAll()}
             disabled={!isConfigured || applyingToAll}
-            title="Reorder every series you own to match this order, and turn on redownload-on-upgrade"
+            title="Reorder every series you own to match this order"
           >
             {applyingToAll ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
             Apply to All Series

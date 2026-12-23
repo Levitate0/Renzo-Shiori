@@ -949,7 +949,7 @@ namespace RenzoBackend.Services.Series
                                         changed = true;
                                         // New to this source as far as downloads go: it may
                                         // now replace a copy taken from a lower source.
-                                        if (chapterData.FirstOrDefault(p => p.ParsedNumber == st.Number) is { } freed
+                                        if (pool.FirstOrDefault(p => p.ParsedNumber == st.Number) is { } freed
                                             && !newlyGained.Contains(freed))
                                             newlyGained.Add(freed);
                                     }
@@ -1092,6 +1092,10 @@ namespace RenzoBackend.Services.Series
                         .Min();
                     if (holderPriority == null || holderPriority.Value <= serie.Priority)
                         continue; // not downloaded anywhere, or an equal/better copy already exists
+                    // A permanent source's copy is not replaced by a temporary one (see QueuePriorityUpgradesAsync).
+                    if (!serie.IsStorage && series.Sources.Any(sp => sp.IsStorage && !sp.IsUninstalled
+                            && sp.Chapters.Any(c => c.Number == pc.ParsedNumber && !c.IsDeleted && !string.IsNullOrEmpty(c.Filename))))
+                        continue;
                     upgrades.Add(pc);
                 }
                 if (upgrades.Count > 0)
@@ -1336,7 +1340,9 @@ namespace RenzoBackend.Services.Series
         /// <param name="seriesId">The series to reconcile.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Number of chapter re-downloads queued.</returns>
-        public async Task<int> QueuePriorityUpgradesAsync(Guid seriesId, CancellationToken token = default)
+        /// <param name="budget">Daily pass only: upgrades left per provider name, spent here; they queue at low priority.</param>
+        public async Task<int> QueuePriorityUpgradesAsync(Guid seriesId, CancellationToken token = default,
+            Dictionary<string, int>? budget = null)
         {
             Models.Database.SeriesEntity? series = await _db.Series.Include(s => s.Sources)
                 .FirstOrDefaultAsync(s => s.Id == seriesId, token).ConfigureAwait(false);
@@ -1348,6 +1354,10 @@ namespace RenzoBackend.Services.Series
             // copy is only half the deal — the other half is coming back for the
             // preferred source's copy once it is free there too. The locked-chapter
             // skip below is what makes "once it is free" the trigger.
+            // The server switch is the operator's storage: off means off, for
+            // "Prioritize free" series too.
+            if (!(await _settings.GetSettingsAsync(token).ConfigureAwait(false)).RedownloadFromTopSource)
+                return 0;
             if (!(series.PrioritizeFreeChapters
                   || await UserPriorityPrefsExtensions.RedownloadFromTopSourceAsync(_db, _settings, series.OwnerId, token).ConfigureAwait(false)))
                 return 0;
@@ -1366,6 +1376,16 @@ namespace RenzoBackend.Services.Series
                 .ToDictionary(g => g.Key, g => g.Min(x => x.priority));
             if (holders.Count == 0)
                 return 0;
+            // A permanent (storage) source's copy is not replaced by a temporary
+            // source's: the post-download dedup would delete the permanent copy.
+            HashSet<decimal> storageHeld = series.Sources
+                .Where(sp => !sp.IsUninstalled && sp.IsStorage)
+                .SelectMany(sp => sp.Chapters
+                    .Where(c => c.Number != null && !c.IsDeleted && !string.IsNullOrEmpty(c.Filename))
+                    .Select(c => c.Number!.Value))
+                .ToHashSet();
+            DateTime now = DateTime.UtcNow;
+            DateTime paidRecently = now - Downloads.DownloadsExtensions.PaywallRetryInterval;
 
             int queued = 0;
             foreach (SeriesProviderEntity sp in series.Sources.Where(Capable).OrderBy(p => p.Priority))
@@ -1378,11 +1398,23 @@ namespace RenzoBackend.Services.Series
                         continue;
                     if (!holders.TryGetValue(c.Number.Value, out int holderPriority) || holderPriority <= sp.Priority)
                         continue;
+                    if (!sp.IsStorage && storageHeld.Contains(c.Number.Value))
+                        continue;
                     // Same locked-chapter rule as the bulk path — without a site
                     // login the download would only fail and burn a queue slot.
                     if (!allowLocked && (c.IsLocked
                         || RenzoBackend.Extensions.ModelExtensions.IsLockedChapterName(c.Name)))
                         continue;
+                    // The backoffs the scan path applies: a paywall just hit here,
+                    // or an upgrade that ran out of retries (re-queued daily otherwise).
+                    if (c.IsLocked && c.LockedCheckedAt > paidRecently)
+                        continue;
+                    if (c.GaveUpAt != null && now - c.GaveUpAt.Value < Downloads.DownloadsExtensions.GiveUpBackoff(c.GiveUpCount))
+                        continue;
+                    if (budget != null && budget.GetValueOrDefault(sp.Provider, 0) <= 0)
+                        break;
+                    if (budget != null)
+                        budget[sp.Provider] = budget.GetValueOrDefault(sp.Provider, 0) - 1;
                     upgrades.Add(ChapterToParsedChapter(c, sp));
                     // This source now supplies the best copy — an even-worse
                     // source further down must not queue the same chapter again.
@@ -1391,13 +1423,14 @@ namespace RenzoBackend.Services.Series
                 if (upgrades.Count > 0)
                 {
                     List<ChapterDownload> chaps = series.ToDownloads(sp, upgrades, series.StoragePath);
-                    await _downloadCommand.QueueChapterDownloadsAsync(sp, chaps, token).ConfigureAwait(false);
+                    await _downloadCommand.QueueChapterDownloadsAsync(sp, chaps, token,
+                        priority: budget != null ? Priority.Low : Priority.Normal).ConfigureAwait(false);
                     queued += chaps.Count;
                 }
             }
 
             if (queued > 0)
-                _logger.LogInformation("Priority upgrade: queued {Count} chapter re-download(s) for series '{Series}' after a source/priority change.",
+                _logger.LogInformation("Priority upgrade: queued {Count} chapter re-download(s) for series '{Series}'.",
                     queued, series.Title);
             return queued;
         }
@@ -1457,17 +1490,17 @@ namespace RenzoBackend.Services.Series
                 }
             }
 
-            user.Preferences = user.SetPriorityPrefs(enabled: true);
             await _db.SaveChangesAsync(token).ConfigureAwait(false);
 
-            // Now that the setting is on, queue the re-downloads for every series
-            // whose ranking just changed (none if the server has it off).
+            // Queue the re-downloads for every series whose ranking just changed
+            // (none if the server or this user has the setting off; unset is on,
+            // so this no longer switches it on, which overrode a user's "off").
             int chaptersQueued = 0;
             foreach (Guid id in changedIds)
                 chaptersQueued += await QueuePriorityUpgradesAsync(id, token).ConfigureAwait(false);
 
             _logger.LogInformation(
-                "Applied default source priority order for user {UserId}: {Migrated} series adopted, {Changed}/{Total} reordered, {Queued} chapter re-download(s) queued, redownload-on-upgrade enabled.",
+                "Applied default source priority order for user {UserId}: {Migrated} series adopted, {Changed}/{Total} reordered, {Queued} chapter re-download(s) queued.",
                 userId, unowned.Count, seriesChanged, targets.Count, chaptersQueued);
 
             return new ApplyPriorityToAllResult(true, targets.Count, seriesChanged, unowned.Count, chaptersQueued);

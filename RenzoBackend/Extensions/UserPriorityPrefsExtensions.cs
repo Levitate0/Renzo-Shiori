@@ -23,7 +23,7 @@ public static class UserPriorityPrefsExtensions
     /// (lowest index = highest priority). Empty = not configured.</summary>
     public static string[] GetDefaultSourcePriorityOrder(this UserEntity user)
     {
-        if (Parse(user.Preferences)?[OrderKey] is JsonArray arr)
+        if ((Parse(user.Preferences) as JsonObject)?[OrderKey] is JsonArray arr)
             return arr.Select(n => (string?)n).Where(s => !string.IsNullOrEmpty(s)).Select(s => s!).ToArray();
         return [];
     }
@@ -32,7 +32,7 @@ public static class UserPriorityPrefsExtensions
     /// higher-priority source that has it. On unless the user turned it off
     /// (owner, 2026-12-23), and only ever used when the server allows it.</summary>
     public static bool GetRedownloadFromHigherPrioritySources(this UserEntity user)
-        => Parse(user.Preferences)?[EnabledKey]?.GetValue<bool?>() ?? true;
+        => Bool(user.Preferences, EnabledKey, true);
 
     /// <summary>
     /// Priority upgrades for a series owned by <paramref name="ownerId"/>: the
@@ -70,7 +70,7 @@ public static class UserPriorityPrefsExtensions
     /// <summary>Account-wide auto-buy of paid chapters reached in the reader
     /// (a series can override it). Off unless turned on.</summary>
     public static bool GetAutoBuyPaidChapters(this UserEntity user)
-        => Parse(user.Preferences)?[AutoBuyKey]?.GetValue<bool?>() ?? false;
+        => Bool(user.Preferences, AutoBuyKey, false);
 
     public const string AutoBuyMaxCoinsKey = "autoBuyMaxCoins";
     public const string AutoBuyMaxPerDayKey = "autoBuyMaxPerDay";
@@ -92,6 +92,11 @@ public static class UserPriorityPrefsExtensions
         }
         catch (Exception) { return fallback; } // a string or a fraction stored by hand
     }
+
+    // Preferences are client-written JSON: a non-object blob or a non-bool value
+    // must read as the default, never throw (it broke every scan of that user's series).
+    private static bool Bool(string? json, string key, bool fallback) =>
+        (Parse(json) as JsonObject)?[key] is JsonValue v && v.TryGetValue(out bool b) ? b : fallback;
 
     private static JsonNode? Parse(string? json)
     {
