@@ -28,6 +28,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { normalizeUtcString } from "@/components/comp/queue/utils";
 import { type ChapterDetail, type ChapterGap } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
+import { useLongPress } from "@/hooks/use-long-press";
 
 export interface ChapterRowProps {
   chapter: ChapterDetail;
@@ -59,6 +60,8 @@ export interface ChapterRowProps {
   selected?: boolean;
   /** Toggle this chapter's selection. shiftKey requests a range from the last click. */
   onSelectToggle?: (chapterNumber: number, shiftKey: boolean) => void;
+  /** Press and hold: start multi-select with this chapter (or toggle it while selecting). */
+  onLongPressSelect?: (chapterNumber: number) => void;
 }
 
 function formatChapter(n: number | undefined): string {
@@ -101,6 +104,7 @@ export function ChapterRow({
   selecting,
   selected,
   onSelectToggle,
+  onLongPressSelect,
 }: ChapterRowProps) {
   const num = chapter.number;
   const label = chapter.downloaded ? "Re-download" : "Download";
@@ -126,6 +130,8 @@ export function ChapterRow({
   const openReader = onRead && num != null ? () => onRead(num) : undefined;
   const clickable = canSelect || !!openReader;
 
+  const longPress = useLongPress(onLongPressSelect && num != null ? () => onLongPressSelect(num) : undefined);
+
   const handleRowClick = (e: React.MouseEvent | React.KeyboardEvent) => {
     if (canSelect) onSelectToggle!(num!, "shiftKey" in e ? e.shiftKey : false);
     else openReader?.();
@@ -133,6 +139,7 @@ export function ChapterRow({
 
   return (
     <div
+      {...longPress.handlers}
       onClick={clickable ? handleRowClick : undefined}
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : undefined}
@@ -151,6 +158,8 @@ export function ChapterRow({
         "flex flex-wrap items-center gap-3 rounded-lg border border-border/40 bg-card/50 px-3 py-2.5",
         "transition-colors hover:bg-foreground/[0.03]",
         clickable && "cursor-pointer",
+        // A hold mustn't start selecting the title's text instead.
+        onLongPressSelect && "select-none [-webkit-touch-callout:none]",
         selected && "border-primary/50 bg-primary/10 hover:bg-primary/15"
       )}
     >

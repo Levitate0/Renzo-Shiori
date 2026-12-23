@@ -1504,8 +1504,15 @@
   .src-table {
     display: none;
   }
-  .src-table-head,
   .src-thead {
+    display: none;
+  }
+  /* The heading goes for room; the count and Select all / Deselect all stay. */
+  .src-table-head {
+    justify-content: flex-end;
+    padding: 0 0 8px;
+  }
+  .src-table-head h3 {
     display: none;
   }
   .src-cards {

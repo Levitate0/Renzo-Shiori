@@ -308,6 +308,17 @@ export function ChaptersSection({
     });
   };
 
+  // Press and hold a row: start selecting with it; while selecting, a hold toggles like a tap.
+  const handleLongPress = (chapterNumber: number) => {
+    if (selecting) {
+      handleSelectToggle(chapterNumber, false);
+      return;
+    }
+    setSelecting(true);
+    setSelected(new Set([chapterNumber]));
+    anchorRef.current = chapterNumber;
+  };
+
   // Select all visible / clear all visible (one button).
   const handleSelectAllNone = () => {
     setSelected((prev) => {
@@ -798,6 +809,7 @@ export function ChaptersSection({
                             selecting={selecting}
                             selected={chapter.number != null && selected.has(chapter.number)}
                             onSelectToggle={handleSelectToggle}
+                            onLongPressSelect={handleLongPress}
                           />
                         </Fragment>
                       );
