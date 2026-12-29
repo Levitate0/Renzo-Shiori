@@ -166,6 +166,17 @@ public static class DownloadsExtensions
                 wanted = wanted.Where(c => !exists.Contains(c.ParsedNumber)).ToList();
             }
 
+            // A whole chapter the site posted in place of parts already downloaded
+            // (it listed 6.1–6.5, then swapped them for one "Chapter 6" when 7.1
+            // came out) is the same pages again; the parts are kept, it is skipped.
+            if (!series.HideDecimalChapters)
+            {
+                var held = serie.Chapters; // this source's own parts only, as in ListedChapterGroups
+                wanted = wanted.Where(c => c.ParsedNumber != decimal.Truncate(c.ParsedNumber)
+                    || RenzoBackend.Extensions.ModelExtensions.HeldParts(c.ParsedNumber, held).Count == 0
+                    || chapterData.Any(o => o.ParsedNumber > c.ParsedNumber && o.ParsedNumber < c.ParsedNumber + 1)).ToList();
+            }
+
             // Normally only chapters past the series' start point are queued.
             // "Download all chapters" ignores that cutoff so gaps get filled too;
             // already-downloaded chapters were removed by the exists-filter above.

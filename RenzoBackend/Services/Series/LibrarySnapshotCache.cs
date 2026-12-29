@@ -170,6 +170,9 @@ public class LibrarySnapshotCache
         List<UpdateFeedItemDto> rows = s.Sources
             .SelectMany(p => p.Chapters, (p, c) => (Provider: p, Chapter: c, Found: FoundTime(c)))
             .Where(x => !x.Chapter.IsDeleted && x.Chapter.Number != null && x.Found != null)
+            // A site's merge of parts already downloaded is not a new chapter (ListedChapterGroups hides it too).
+            .Where(x => s.HideDecimalChapters
+                || !Extensions.ModelExtensions.IsCombinedPartsCopy(x.Chapter.Number!.Value, [x.Chapter], x.Provider.Chapters))
             .GroupBy(x => x.Chapter.Number)
             .Select(g => g.OrderBy(x => x.Found).First())
             .Select(x => (x.Provider, x.Chapter, Found: firstFound[x.Chapter.Number!.Value]))

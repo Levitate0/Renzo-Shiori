@@ -507,13 +507,49 @@ namespace RenzoBackend.Extensions
                 .DefaultIfEmpty(null)
                 .Min();
 
-            return rows
+            var groups = rows
                 .GroupBy(r => r.Chapter.Number!.Value)
                 .Where(g => g.Any(r => !string.IsNullOrEmpty(r.Chapter.Filename))
                     || g.Any(r => r.Chapter.ShouldDownload)
                     || (collectFloor != null && g.Key >= collectFloor.Value))
                 .OrderBy(g => g.Key)
                 .ToList();
+            if (hideDecimal)
+                return groups;
+            // A source that merged parts the user already holds into one whole
+            // chapter: the whole is the same pages again, listed before them.
+            // Judged per source: a second source that numbers the chapter whole is not this.
+            return groups.Where(g => !g.All(r => IsCombinedPartsCopy(g.Key, [r.Chapter], r.Provider.Chapters))).ToList();
+        }
+
+        /// <summary>
+        /// Some sites (Philia) post a chapter in parts (6.1, 6.2 …) and, once the
+        /// next chapter starts, replace the parts with one combined "Chapter 6".
+        /// The parts already downloaded stay; the combined whole is a duplicate.
+        /// It is one when the same source's parts .1 and .2 are downloaded and the
+        /// whole was found after the last of them (a whole listed beside its
+        /// parts from the start, like an extras pair, is kept).
+        /// </summary>
+        public static bool IsCombinedPartsCopy(decimal number, IEnumerable<Models.Chapter> wholeRows, IEnumerable<Models.Chapter> allRows)
+        {
+            if (number != decimal.Truncate(number))
+                return false;
+            var parts = HeldParts(number, allRows);
+            if (parts.Count == 0)
+                return false;
+            DateTime lastPart = parts.Max(c => c.DateFetched ?? DateTime.MaxValue);
+            var whole = wholeRows.ToList();
+            return whole.Count > 0 && whole.All(c => c.DateFetched is DateTime f && f > lastPart);
+        }
+
+        /// <summary>Downloaded tenth-parts (N.1 … N.9) of whole chapter N, or none unless both .1 and .2 are among them.</summary>
+        public static List<Models.Chapter> HeldParts(decimal number, IEnumerable<Models.Chapter> allRows)
+        {
+            var parts = allRows.Where(c => c.Number is decimal n && n > number && n < number + 1
+                    && (n - number) * 10 == decimal.Truncate((n - number) * 10)
+                    && !string.IsNullOrEmpty(c.Filename))
+                .ToList();
+            return parts.Any(c => c.Number == number + 0.1m) && parts.Any(c => c.Number == number + 0.2m) ? parts : [];
         }
 
         /// <summary>Sources a chapter can be fetched from: the re-download picker, and what "locked" is judged on.</summary>
