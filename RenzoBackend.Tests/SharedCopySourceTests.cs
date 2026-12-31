@@ -66,4 +66,18 @@ public class SharedCopySourceTests : IDisposable
         Assert.Equal(["boss/Same", "friend/Same"], await SourcesFor(user));
         Assert.Equal(["boss/Same", "guest/Same"], await SourcesFor(other));
     }
+
+    [Fact]
+    public async Task No_copy_comes_from_an_account_with_a_site_login_for_the_source()
+    {
+        Guid owner = Seed(UserLevel.Owner, "boss");
+        Guid user = Seed(UserLevel.User, "guest");
+        using (var db = new AppDbContext(_options))
+        {
+            Guid bossId = db.Series.Single(s => s.Id == owner).OwnerId;
+            db.SiteCredentials.Add(new SiteCredentialEntity { Id = Guid.NewGuid(), UserId = bossId, Provider = "MangaFire", Username = "boss" });
+            db.SaveChanges();
+        }
+        Assert.Empty(await SourcesFor(user));
+    }
 }

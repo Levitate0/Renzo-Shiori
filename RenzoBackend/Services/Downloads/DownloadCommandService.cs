@@ -480,6 +480,10 @@ namespace RenzoBackend.Services.Downloads
         /// only accounts at this one's level or above. A user's rows are theirs to
         /// shape (an add names its chapters' files), so their file never goes into
         /// the owner's library.
+        ///
+        /// Never from an account holding a site login for the source: its copies
+        /// may be chapters it paid for, and sites (EZmanga, 2026-12-31) ask that
+        /// what one account unlocked is not read by others.
         /// </summary>
         internal static async Task<List<(List<Models.Chapter> Chapters, string StoragePath)>> SharedCopySourcesAsync(
             AppDbContext db, string mihonId, Guid seriesId, Guid ownerId, CancellationToken token)
@@ -488,7 +492,8 @@ namespace RenzoBackend.Services.Downloads
                 .Select(u => (UserLevel?)u.Level).FirstOrDefaultAsync(token).ConfigureAwait(false) ?? UserLevel.Owner;
             var rows = await db.SeriesProviders.AsNoTracking()
                 .Where(a => a.MihonProviderId == mihonId && a.SeriesId != seriesId)
-                .Join(db.Series.Where(s => s.OwnerId != ownerId), a => a.SeriesId, s => s.Id, (a, s) => new { a.Chapters, s.StoragePath, s.OwnerId })
+                .Join(db.Series.Where(s => s.OwnerId != ownerId), a => a.SeriesId, s => s.Id, (a, s) => new { a.Chapters, s.StoragePath, s.OwnerId, a.Provider })
+                .Where(x => !db.SiteCredentials.Any(c => c.UserId == x.OwnerId && c.Provider == x.Provider))
                 .Join(db.Users.Where(u => u.Level >= myLevel), x => x.OwnerId, u => u.Id, (x, u) => new { x.Chapters, x.StoragePath })
                 .ToListAsync(token).ConfigureAwait(false);
             return rows.Select(r => (r.Chapters, r.StoragePath)).ToList();
