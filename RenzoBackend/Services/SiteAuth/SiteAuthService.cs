@@ -307,7 +307,6 @@ public class SiteAuthService
             def.CaptchaRequired = false;
             _registry.SaveLocal(def);
             _logger.LogInformation("Site login {Provider}: ok via {Url} ({Field})", cred.Provider, url, field);
-            PasswordSignedInAt[cred.Id] = DateTime.UtcNow;
             return new SiteLoginResult(inj > 0, cred.Status, cred.StatusDetail, inj);
         }
 
@@ -512,7 +511,6 @@ public class SiteAuthService
         def.CaptchaRequired = false;
         _registry.SaveLocal(def);
         _logger.LogInformation("Site login {Provider}: ok via its sign-in form in the browser", cred.Provider);
-        PasswordSignedInAt[cred.Id] = DateTime.UtcNow;
         return new SiteLoginResult(true, cred.Status, cred.StatusDetail, session.Count);
     }
 
@@ -574,45 +572,121 @@ public class SiteAuthService
         catch { /* unreachable root: sign in where we were going to */ }
     }
 
-    /// <summary>When each credential last signed in with its password, this run (in memory: a restart just allows one more).</summary>
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> PasswordSignedInAt = new();
-
     /// <summary>
     /// A session that can't be read (no session endpoint or flag to probe) is
-    /// trusted for this long after a password sign-in before signing in again.
+    /// trusted for this long after it was last signed in or renewed. Sites keep
+    /// a session far longer (EZmanga: 30 days after its last use).
     /// </summary>
     internal static readonly TimeSpan UnreadableSessionReuse = TimeSpan.FromHours(24);
 
+    // Sites whose session the probes can't read: not probed again for a week
+    // (about a dozen GETs to guessed URLs each time, itself bot-like traffic).
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> UnreadableSites = new();
+    // The refresh URL that worked per site, tried first next time.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> RefreshUrls = new();
+
     /// <summary>
-    /// The saved session, kept, when it is still a sign-in: the site says so, or
-    /// it can't tell and the password was used within <see cref="UnreadableSessionReuse"/>.
-    /// Null when the password has to be used: no session saved, the site says it
-    /// ended, or it can't tell and the last password sign-in is older.
+    /// Keeps the saved session instead of posting the password: kept as it is
+    /// while the site says it is signed in (or can't tell and it was renewed in
+    /// the last <see cref="UnreadableSessionReuse"/>), else renewed through the
+    /// site's refresh endpoint. Null when only the password will do: nothing
+    /// saved, or the site turned the refresh down.
     /// </summary>
     private async Task<SiteLoginResult?> KeepSessionAsync(SiteCredentialEntity cred, CoinSiteDefinition def, CancellationToken token)
     {
         List<HarvestedCookie> stored = StoredCookies(cred);
         if (stored.Count == 0)
             return null;
-        (SessionVerdict verdict, List<HarvestedCookie>? renewed) = await VerifySessionAsync(def, stored, token).ConfigureAwait(false);
-        bool recent = PasswordSignedInAt.TryGetValue(cred.Id, out DateTime at) && DateTime.UtcNow - at < UnreadableSessionReuse;
-        if (!ShouldKeepSession(verdict == SessionVerdict.Authenticated, verdict == SessionVerdict.Unauthenticated, recent))
+        SessionVerdict verdict = SessionVerdict.Unknown;
+        List<HarvestedCookie>? renewed = null;
+        if (!(UnreadableSites.TryGetValue(cred.Provider, out DateTime since) && DateTime.UtcNow - since < TimeSpan.FromDays(7)))
+        {
+            (verdict, renewed) = await VerifySessionAsync(def, stored, token).ConfigureAwait(false);
+            if (verdict == SessionVerdict.Unknown)
+                UnreadableSites[cred.Provider] = DateTime.UtcNow;
+        }
+        bool recent = cred.LastLoginAt is DateTime at && DateTime.UtcNow - at < UnreadableSessionReuse;
+        string how;
+        if (verdict == SessionVerdict.Authenticated)
+            how = "still signed in";
+        else if (!NeedsRenewal(verdict == SessionVerdict.Unauthenticated, recent))
+            how = "kept";
+        else if ((renewed = await TryRefreshAsync(cred.Provider, def, stored, token).ConfigureAwait(false)) != null)
+            how = "renewed through the site's refresh";
+        else
             return null;
-        if (renewed != null)
+
+        if (renewed != null && !ReferenceEquals(renewed, stored))
             cred.EncryptedCookies = _protector.Encrypt(SerializeCookies(renewed));
         int injected = _jar.Inject(renewed ?? stored);
         if (injected == 0)
             return null;
         cred.Status = "ok";
-        cred.LastLoginAt = DateTime.UtcNow;
         cred.StatusDetail = $"Signed in, {injected} cookies active.";
-        _logger.LogInformation("Site login {Provider}: saved session still signed in ({Verdict}); password not sent.", cred.Provider, verdict);
+        // "Kept" checked nothing, so it must not push back the next real renewal.
+        if (how != "kept")
+            cred.LastLoginAt = DateTime.UtcNow;
+        _logger.LogInformation("Site login {Provider}: saved session {How}; password not sent.", cred.Provider, how);
         return new SiteLoginResult(true, cred.Status, cred.StatusDetail, injected);
     }
 
-    /// <summary>The keep-or-sign-in rule of <see cref="KeepSessionAsync"/>, pure for tests.</summary>
-    internal static bool ShouldKeepSession(bool siteSaysSignedIn, bool siteSaysEnded, bool passwordUsedRecently) =>
-        siteSaysSignedIn || (!siteSaysEnded && passwordUsedRecently);
+    /// <summary>A session the site doesn't call signed in is renewed when it ended, or when it can't be read and was last renewed a day ago.</summary>
+    internal static bool NeedsRenewal(bool siteSaysEnded, bool renewedRecently) => siteSaysEnded || !renewedRecently;
+
+    /// <summary>
+    /// Renews a session the way the site's own app does: POST to its refresh
+    /// endpoint with the saved cookies (EZmanga asked for exactly this,
+    /// /api/v1/auth/refresh, instead of signing in again). Only a 2xx JSON
+    /// answer counts, so an SPA that answers every path with its HTML shell is
+    /// not mistaken for one. Returns the cookies with what the site renewed
+    /// (the stored list when it renewed nothing visible), or null.
+    /// </summary>
+    private async Task<List<HarvestedCookie>?> TryRefreshAsync(string provider, CoinSiteDefinition def, List<HarvestedCookie> stored, CancellationToken token)
+    {
+        string? domain = def.Domain?.TrimStart('.');
+        if (string.IsNullOrEmpty(domain))
+            return null;
+        var urls = new List<string>();
+        if (RefreshUrls.TryGetValue(provider, out string? known))
+            urls.Add(known);
+        if (!string.IsNullOrEmpty(def.ApiBase))
+            urls.AddRange(new[] { "/auth/refresh", "/refresh" }.Select(p => def.ApiBase!.TrimEnd('/') + p));
+        urls.AddRange(new[] { "/api/auth/refresh", "/api/v1/auth/refresh" }.Select(p => "https://" + domain + p));
+        foreach (string url in urls.Distinct(StringComparer.OrdinalIgnoreCase).Take(4))
+        {
+            var jar = new CookieContainer();
+            using HttpClient http = SessionClient(domain, stored, jar);
+            try
+            {
+                using var resp = await http.PostAsync(url, new StringContent("{}", System.Text.Encoding.UTF8, "application/json"), token).ConfigureAwait(false);
+                string? type = resp.Content.Headers.ContentType?.MediaType;
+                if (!resp.IsSuccessStatusCode || type == null || !type.Contains("json", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                RefreshUrls[provider] = url;
+                return Renewed(stored, jar) ?? stored;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch { /* next candidate */ }
+        }
+        return null;
+    }
+
+    /// <summary>An HttpClient that sends <paramref name="cookies"/> (into <paramref name="jar"/>, which collects what the site sets back).</summary>
+    private static HttpClient SessionClient(string domain, List<HarvestedCookie> cookies, CookieContainer jar)
+    {
+        foreach (HarvestedCookie c in cookies)
+        {
+            string host = string.IsNullOrEmpty(c.Domain) ? domain : c.Domain.TrimStart('.');
+            try { jar.Add(new Uri("https://" + host + "/"), new Cookie(c.Name, c.Value, string.IsNullOrEmpty(c.Path) ? "/" : c.Path, host)); }
+            catch { /* skip a cookie that won't scope */ }
+        }
+        var handler = new HttpClientHandler { CookieContainer = jar, UseCookies = true, AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = true };
+        var http = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(12) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+        http.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/html, */*");
+        return http;
+    }
 
     /// <summary>
     /// Checks a stored cookie session (a browser sign-in or a pasted cookie)
@@ -1224,17 +1298,7 @@ public class SiteAuthService
             if (string.IsNullOrEmpty(domain))
                 return SessionVerdict.Unknown;
 
-            foreach (HarvestedCookie c in cookies)
-            {
-                string host = string.IsNullOrEmpty(c.Domain) ? domain : c.Domain.TrimStart('.');
-                try { jar.Add(new Uri("https://" + host + "/"), new Cookie(c.Name, c.Value, string.IsNullOrEmpty(c.Path) ? "/" : c.Path, host)); }
-                catch { /* skip a cookie that won't scope */ }
-            }
-            using var handler = new HttpClientHandler { CookieContainer = jar, UseCookies = true, AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = true };
-            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(12) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-            http.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/html, */*");
+            using HttpClient http = SessionClient(domain, cookies, jar);
 
             // Build session/user probe URLs from BOTH the api base and the host,
             // deduped. Two path shapes are tried so a base that already contains a

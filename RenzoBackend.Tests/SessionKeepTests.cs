@@ -3,14 +3,16 @@ using Xunit;
 
 namespace RenzoBackend.Tests;
 
-/// <summary>Automatic sign-ins keep a working session instead of posting the password (EZmanga flagged ~20 a day as a bot).</summary>
+/// <summary>
+/// Automatic sign-ins keep or refresh the saved session instead of posting the
+/// password (EZmanga flagged ~25 sign-ins a day and asked for its refresh endpoint).
+/// </summary>
 public class SessionKeepTests
 {
     [Theory]
-    [InlineData(true, false, false, true)]   // site says signed in: keep, however long ago the password was used
-    [InlineData(false, true, true, false)]   // site says it ended: sign in again
-    [InlineData(false, false, true, true)]   // can't tell, password used today: keep
-    [InlineData(false, false, false, false)] // can't tell, password not used for a day: sign in again
-    public void Keep_or_sign_in(bool signedIn, bool ended, bool recent, bool keep) =>
-        Assert.Equal(keep, SiteAuthService.ShouldKeepSession(signedIn, ended, recent));
+    [InlineData(true, true, true)]    // the site says it ended: renew, however recent
+    [InlineData(false, true, false)]  // can't tell, renewed today: keep as is
+    [InlineData(false, false, true)]  // can't tell, renewed over a day ago: renew
+    public void Renew_or_keep(bool ended, bool recent, bool renew) =>
+        Assert.Equal(renew, SiteAuthService.NeedsRenewal(ended, recent));
 }
