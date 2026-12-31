@@ -216,6 +216,13 @@ public class SiteAuthService
             return new SiteLoginResult(reinjected > 0, cred.Status, cred.StatusDetail, reinjected);
         }
 
+        // Persistent sign-in: an automatic call (the 8-hour refresh, a locked
+        // page) keeps a session the site still accepts instead of posting the
+        // password again. Sites flag an account that signs in many times a day as
+        // a bot (EZmanga warned the owner on 2026-12-30 at ~20 sign-ins a day).
+        if (!interactive && await KeepSessionAsync(cred, def, token).ConfigureAwait(false) is { } stillSignedIn)
+            return stillSignedIn;
+
         // Try each candidate login URL × each username field guess until one
         // returns a session; persist the winning combination locally so future
         // logins go straight to it.
@@ -300,6 +307,7 @@ public class SiteAuthService
             def.CaptchaRequired = false;
             _registry.SaveLocal(def);
             _logger.LogInformation("Site login {Provider}: ok via {Url} ({Field})", cred.Provider, url, field);
+            PasswordSignedInAt[cred.Id] = DateTime.UtcNow;
             return new SiteLoginResult(inj > 0, cred.Status, cred.StatusDetail, inj);
         }
 
@@ -504,6 +512,7 @@ public class SiteAuthService
         def.CaptchaRequired = false;
         _registry.SaveLocal(def);
         _logger.LogInformation("Site login {Provider}: ok via its sign-in form in the browser", cred.Provider);
+        PasswordSignedInAt[cred.Id] = DateTime.UtcNow;
         return new SiteLoginResult(true, cred.Status, cred.StatusDetail, session.Count);
     }
 
@@ -564,6 +573,46 @@ public class SiteAuthService
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch { /* unreachable root: sign in where we were going to */ }
     }
+
+    /// <summary>When each credential last signed in with its password, this run (in memory: a restart just allows one more).</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> PasswordSignedInAt = new();
+
+    /// <summary>
+    /// A session that can't be read (no session endpoint or flag to probe) is
+    /// trusted for this long after a password sign-in before signing in again.
+    /// </summary>
+    internal static readonly TimeSpan UnreadableSessionReuse = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// The saved session, kept, when it is still a sign-in: the site says so, or
+    /// it can't tell and the password was used within <see cref="UnreadableSessionReuse"/>.
+    /// Null when the password has to be used: no session saved, the site says it
+    /// ended, or it can't tell and the last password sign-in is older.
+    /// </summary>
+    private async Task<SiteLoginResult?> KeepSessionAsync(SiteCredentialEntity cred, CoinSiteDefinition def, CancellationToken token)
+    {
+        List<HarvestedCookie> stored = StoredCookies(cred);
+        if (stored.Count == 0)
+            return null;
+        (SessionVerdict verdict, List<HarvestedCookie>? renewed) = await VerifySessionAsync(def, stored, token).ConfigureAwait(false);
+        bool recent = PasswordSignedInAt.TryGetValue(cred.Id, out DateTime at) && DateTime.UtcNow - at < UnreadableSessionReuse;
+        if (!ShouldKeepSession(verdict == SessionVerdict.Authenticated, verdict == SessionVerdict.Unauthenticated, recent))
+            return null;
+        if (renewed != null)
+            cred.EncryptedCookies = _protector.Encrypt(SerializeCookies(renewed));
+        int injected = _jar.Inject(renewed ?? stored);
+        if (injected == 0)
+            return null;
+        cred.Status = "ok";
+        cred.LastLoginAt = DateTime.UtcNow;
+        cred.StatusDetail = $"Signed in, {injected} cookies active.";
+        _logger.LogInformation("Site login {Provider}: saved session still signed in ({Verdict}); password not sent.", cred.Provider, verdict);
+        return new SiteLoginResult(true, cred.Status, cred.StatusDetail, injected);
+    }
+
+    /// <summary>The keep-or-sign-in rule of <see cref="KeepSessionAsync"/>, pure for tests.</summary>
+    internal static bool ShouldKeepSession(bool siteSaysSignedIn, bool siteSaysEnded, bool passwordUsedRecently) =>
+        siteSaysSignedIn || (!siteSaysEnded && passwordUsedRecently);
 
     /// <summary>
     /// Checks a stored cookie session (a browser sign-in or a pasted cookie)
@@ -983,14 +1032,19 @@ public class SiteAuthService
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> ReloginLocks = new();
 
     /// <summary>
-    /// <see cref="EnsureLoggedInAsync"/> with a shared 60-second per-user-per-
-    /// provider rate gate, so callers reacting to lock errors don't spam logins.
+    /// <see cref="EnsureLoggedInAsync"/> with a shared per-user-per-provider rate
+    /// gate (30 minutes after a success, 60 seconds after a failure), so callers reacting to lock errors don't spam logins.
     /// Concurrent callers for the same key serialize and share one login's result.
     /// </summary>
+    // A session just confirmed holds for half an hour: an unbought chapter stays
+    // locked whatever we do, and asking again every minute is what a bot does.
+    // A failure is retried after a minute, as before.
+    private static TimeSpan ReloginWindow(bool ok) => ok ? TimeSpan.FromMinutes(30) : TimeSpan.FromSeconds(60);
+
     public async Task<bool> EnsureLoggedInRateLimitedAsync(Guid userId, string provider, CancellationToken token = default)
     {
         string key = userId + ":" + provider;
-        if (ReloginGate.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.at < TimeSpan.FromSeconds(60))
+        if (ReloginGate.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.at < ReloginWindow(cached.ok))
             return cached.ok;
 
         SemaphoreSlim gate = ReloginLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
@@ -999,7 +1053,7 @@ public class SiteAuthService
         {
             // Re-check inside the lock: a caller that queued behind the first one
             // now sees its fresh result and skips a redundant login POST.
-            if (ReloginGate.TryGetValue(key, out var g) && DateTime.UtcNow - g.at < TimeSpan.FromSeconds(60))
+            if (ReloginGate.TryGetValue(key, out var g) && DateTime.UtcNow - g.at < ReloginWindow(g.ok))
                 return g.ok;
             bool ok = await EnsureLoggedInAsync(userId, provider, token).ConfigureAwait(false);
             ReloginGate[key] = (DateTime.UtcNow, ok);
