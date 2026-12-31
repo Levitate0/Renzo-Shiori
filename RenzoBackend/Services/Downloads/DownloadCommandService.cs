@@ -560,7 +560,10 @@ namespace RenzoBackend.Services.Downloads
                     _logger.LogError("MihonProviderId is null for chapter {ParsedNumber} of series {SeriesTitle}", ch.Chapter.ParsedNumber, ch.Title);
                     return await RescheduleDownloadAsync(ch, token).ConfigureAwait(false);
                 }
-                src = await _mihon.SourceFromProviderIdAsync(ch.MihonProviderId, token).ConfigureAwait(false);
+                // The series owner's sidecar: their site logins download their paid chapters, nobody else's.
+                Guid seriesOwner = await _db.Series.AsNoTracking().Where(s => s.Id == ch.SeriesId)
+                    .Select(s => s.OwnerId).FirstOrDefaultAsync(token).ConfigureAwait(false);
+                src = await _mihon.SourceFromProviderIdAsync(ch.MihonProviderId, seriesOwner, token).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -622,8 +625,10 @@ namespace RenzoBackend.Services.Downloads
                 // unless the session really owns it, so nothing unpaid slips through.
                 if (pages == null || pages.Count == 0)
                 {
+                    Guid owner = await _db.Series.AsNoTracking().Where(s => s.Id == ch.SeriesId)
+                        .Select(s => s.OwnerId).FirstOrDefaultAsync(token).ConfigureAwait(false);
                     List<Page>? owned = await _vcomics
-                        .TryGetPurchasedPagesAsync(ch.Chapter?.RealUrl ?? ch.Chapter?.Url, token).ConfigureAwait(false);
+                        .TryGetPurchasedPagesAsync(owner, ch.Chapter?.RealUrl ?? ch.Chapter?.Url, token).ConfigureAwait(false);
                     if (owned is { Count: > 0 })
                         pages = owned;
                 }

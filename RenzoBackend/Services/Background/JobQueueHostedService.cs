@@ -460,7 +460,10 @@ namespace RenzoBackend.Services.Background
             CancellationToken stoppingToken)
         {
             var jobId = job.Id.ToString();
-            
+            // A job runs as nobody (the shared sidecar) unless the work inside says
+            // whose series it is; it never inherits whoever queued it.
+            using var acting = Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarScope.Enter(Guid.Empty);
+
             using var scope = _scopeFactory.CreateScope();
             var jobExecution = scope.ServiceProvider.GetRequiredService<JobExecutionService>();
 

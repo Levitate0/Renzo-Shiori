@@ -43,11 +43,12 @@ type AccountSectionId = (typeof ACCOUNT_SECTIONS)[number]["id"];
  * account, so everything about "who am I" belongs on it directly.
  */
 export default function AccountPage() {
-  const { user, refreshAuth, changePassword, canOwner } = useAuth();
+  const { user, refreshAuth, changePassword } = useAuth();
   // Site logins write the ONE browser session the server shares (and the
   // auto-buy switch spends it), so the section is the Owner's alone; the
   // server refuses those writes below Owner.
-  const sections = canOwner ? ACCOUNT_SECTIONS : ACCOUNT_SECTIONS.filter((s) => s.id !== "site-logins");
+  // Site logins are per account (each in its own server-side browser), so every account has them.
+  const sections = ACCOUNT_SECTIONS;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [activeSectionId, setActiveSectionId] = useState<AccountSectionId>("account");
 
@@ -316,13 +317,13 @@ export default function AccountPage() {
         )}
 
         {/* Site Logins */}
-        {activeSectionId === "site-logins" && canOwner && (
+        {activeSectionId === "site-logins" && (
         <Card>
           <CardHeader>
             <CardTitle>Site Logins</CardTitle>
             <CardDescription>
-              Log in to coin/paid sites (e.g. EzManga) so Renzo Shiori can load chapters you own — these
-              credentials are yours alone and aren&apos;t visible to other users.
+              Log in to coin/paid sites (e.g. EzManga) so Renzo Shiori can load chapters you own. Your logins
+              and the chapters they unlock are yours alone: they run in a browser only your account uses.
             </CardDescription>
           </CardHeader>
           <SiteLoginsSection />

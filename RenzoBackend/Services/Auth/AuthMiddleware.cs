@@ -91,7 +91,8 @@ public class AuthMiddleware
                 {
                     context.Items["User"] = hubUser;
                     context.Items["AuthEnabled"] = authEnabled;
-                    await _next(context);
+                    using (Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarScope.Enter(hubUser.Id))
+                        await _next(context);
                     return;
                 }
             }
@@ -225,7 +226,11 @@ public class AuthMiddleware
             context.Items["AuthEnabled"] = false;
         }
 
-        await _next(context);
+        // Source calls in this request run as the signed-in account, on its own
+        // sidecar when it has site logins (SidecarPool); nobody = the shared one.
+        Guid acting = (context.Items["User"] as UserEntity)?.Id ?? Guid.Empty;
+        using (Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarScope.Enter(acting))
+            await _next(context);
     }
 
     private static bool IsHubRoute(PathString path) =>

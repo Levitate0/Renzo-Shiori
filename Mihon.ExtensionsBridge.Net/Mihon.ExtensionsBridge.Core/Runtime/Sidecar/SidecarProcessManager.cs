@@ -15,6 +15,20 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
         public string MaxHeap { get; set; } = Environment.GetEnvironmentVariable("RENZO_SIDECAR_XMX") ?? "1500m";
         public string DataRoot { get; set; } = "";
         public string TempRoot { get; set; } = "";
+
+        /// <summary>
+        /// Whose instance this is: <see cref="Guid.Empty"/> for the shared one that
+        /// holds no site logins, else the account whose logins live in it (see
+        /// SidecarPool). Each instance has its own data root, browser profile and
+        /// home folder, so one account's sign-ins never reach another's requests.
+        /// </summary>
+        public Guid InstanceKey { get; set; }
+
+        /// <summary>The data root the shared instance uses; a user instance links its browser install and seeds its source settings from it.</summary>
+        public string? SharedDataRoot { get; set; }
+
+        /// <summary>Request worker threads (RENZO_SIDECAR_THREADS); null keeps the environment's value.</summary>
+        public int? Workers { get; set; }
         /// <summary>Directory holding the bundled enjarify python package (for /convert).</summary>
         public string? EnjarifyDir { get; set; } = Environment.GetEnvironmentVariable("RENZO_ENJARIFY_DIR");
         public bool DisableJcef { get; set; } = Environment.GetEnvironmentVariable("RENZO_SIDECAR_NO_JCEF") == "1";
@@ -119,6 +133,22 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
         private Task? _watchdog;
         private int _consecutiveRestarts;
         private DateTime _lastCanaryAt = DateTime.UtcNow;
+        private string _dataRoot = "";
+
+        /// <summary>Whose instance this is (see <see cref="SidecarOptions.InstanceKey"/>).</summary>
+        public Guid InstanceKey => _opts.InstanceKey;
+
+        /// <summary>The -Xmx this instance runs with, for the memory budget.</summary>
+        public string MaxHeap => _opts.MaxHeap;
+
+        /// <summary>When a request last went to this instance (UTC); the pool stops idle user instances.</summary>
+        public DateTime LastUsedAt => _auth.LastUsedAt;
+
+        /// <summary>The port this instance listens on.</summary>
+        public int Port => _opts.Port;
+
+        /// <summary>The JVM's pid while it runs.</summary>
+        public int? ProcessId => _proc is { HasExited: false } p ? p.Id : null;
 
         /// <summary>
         /// Bumped every time the JVM is (re)started. A restarted sidecar has NO
@@ -143,6 +173,8 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
         /// <summary>Live worker/heap state from the status listener; null when it does not answer.</summary>
         public Task<SidecarClient.SidecarStatus?> GetStatusAsync(CancellationToken token = default) =>
             Client.StatusAsync(StatusPort, token);
+
+        public int MaxHelpers => _opts.WatchdogMaxHelperProcesses;
 
         /// <summary>Live and zombie browser helper processes (see <see cref="SidecarOptions.WatchdogMaxHelperProcesses"/>).</summary>
         public (int Live, int Zombies, int Limit) GetHelperCounts()
@@ -173,7 +205,12 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
                 var dataRoot = string.IsNullOrEmpty(_opts.DataRoot) ? Path.Combine(_folder.AndroidFolder, "sidecar") : _opts.DataRoot;
                 var tempRoot = string.IsNullOrEmpty(_opts.TempRoot) ? _folder.TempFolder : _opts.TempRoot;
                 Directory.CreateDirectory(dataRoot);
-                SidecarSettingsMigration.Run(_folder.AndroidFolder, dataRoot, _logger);
+                Directory.CreateDirectory(tempRoot);
+                _dataRoot = dataRoot;
+                if (_opts.InstanceKey == Guid.Empty)
+                    SidecarSettingsMigration.Run(_folder.AndroidFolder, dataRoot, _logger);
+                else
+                    SidecarInstanceSeed.Run(_opts.SharedDataRoot ?? Path.Combine(_folder.AndroidFolder, "sidecar"), dataRoot, _logger);
                 await StartProcessAsync(token).ConfigureAwait(false);
                 try
                 {
@@ -196,7 +233,7 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
                 int generation = Interlocked.Increment(ref _generation);
                 _ready = true;
                 StartedAt = DateTime.UtcNow;
-                _logger.LogInformation("Sidecar ready on 127.0.0.1:{Port} (generation {Generation}).", _opts.Port, generation);
+                _logger.LogInformation("Sidecar {Instance} ready on 127.0.0.1:{Port} (generation {Generation}).", Name, _opts.Port, generation);
                 StartWatchdog();
             }
             finally { _startLock.Release(); }
@@ -289,9 +326,37 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
             await EnsureStartedAsync(token).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Stops the JVM and leaves it stopped (the pool frees an idle user
+        /// instance this way); the next <see cref="EnsureStartedAsync"/> starts it
+        /// again. Bumps <see cref="Generation"/> so cached interops are dropped.
+        /// </summary>
+        public async Task StopAsync(string reason, CancellationToken token = default)
+        {
+            Interlocked.Increment(ref _generation);
+            await _startLock.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                _ready = false;
+                Process? old = _proc;
+                _proc = null; // the watchdog idles on a null process that is not ready
+                if (old is { HasExited: false })
+                {
+                    _logger.LogInformation("Stopping sidecar {Instance}: {Reason}.", Name, reason);
+                    try { old.Kill(entireProcessTree: true); } catch (Exception e) { _logger.LogWarning(e, "Killing sidecar {Instance} failed.", Name); }
+                    try { await old.WaitForExitAsync(token).ConfigureAwait(false); } catch { /* best effort */ }
+                }
+            }
+            finally { _startLock.Release(); }
+        }
+
+        /// <summary>"shared", or the first 8 characters of the account id, for logs.</summary>
+        public string Name => _opts.InstanceKey == Guid.Empty ? "shared" : _opts.InstanceKey.ToString("N")[..8];
+
         private int StatusPort => _opts.StatusPort > 0 ? _opts.StatusPort : _opts.Port + 1;
 
-        private string LogPath => Path.Combine(Path.GetTempPath(), "renzo-sidecar-jvm.log");
+        private string LogPath => Path.Combine(Path.GetTempPath(),
+            _opts.InstanceKey == Guid.Empty ? "renzo-sidecar-jvm.log" : $"renzo-sidecar-jvm-{Name}.log");
 
         /// <summary>
         /// Before a watchdog kill, ask the JVM for a thread dump (SIGQUIT prints
@@ -308,7 +373,7 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
                 using (var kill = Process.Start(new ProcessStartInfo("kill", $"-3 {p.Id}") { UseShellExecute = false }))
                     kill?.WaitForExit(2000);
                 Thread.Sleep(1500); // the dump is written asynchronously
-                string dir = Path.Combine(_folder.AndroidFolder, "sidecar", "diagnostics");
+                string dir = Path.Combine(string.IsNullOrEmpty(_dataRoot) ? Path.Combine(_folder.AndroidFolder, "sidecar") : _dataRoot, "diagnostics");
                 Directory.CreateDirectory(dir);
                 string dest = Path.Combine(dir, $"wedged-{DateTime.UtcNow:yyyyMMdd-HHmmss}.log");
                 File.Copy(LogPath, dest, overwrite: true);
@@ -561,6 +626,14 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
             psi.Environment[SidecarAuthHandler.EnvVar] = secret;
             _auth.Secret = secret;
             if (_opts.DisableJcef) psi.Environment["RENZO_SIDECAR_NO_JCEF"] = "1";
+            // Each instance's own browser profile and home folder: Chromium keeps
+            // its cookies (browser sign-ins) in the profile and its certificate
+            // store under $HOME, and every instance shared both before.
+            psi.Environment["RENZO_SIDECAR_CEF_PROFILE"] = Path.Combine(_dataRoot, "cef_profile");
+            string home = Path.Combine(_dataRoot, "home");
+            Directory.CreateDirectory(home);
+            psi.Environment["HOME"] = home;
+            if (_opts.Workers is int workers) psi.Environment["RENZO_SIDECAR_THREADS"] = workers.ToString();
             if (!string.IsNullOrEmpty(_opts.EnjarifyDir)) psi.Environment["RENZO_ENJARIFY_DIR"] = _opts.EnjarifyDir!;
             // The app runs with LD_LIBRARY_PATH pointed at IKVM's native libs (/app/ikvm/.../bin).
             // A real JVM must NOT inherit that: it would load IKVM's incompatible libjava.so and die
@@ -584,7 +657,7 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
             _proc = proc;
-            _logger.LogInformation("Started sidecar JVM (pid {Pid}).", proc.Id);
+            _logger.LogInformation("Started sidecar {Instance} JVM (pid {Pid}, port {Port}).", Name, proc.Id, _opts.Port);
             return Task.CompletedTask;
         }
 
@@ -617,6 +690,12 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
                 if (!OperatingSystem.IsLinux())
                     return (Process.GetProcessesByName("jcef_helper").Length, 0);
 
+                // Only this JVM's helpers: with an instance per account, every
+                // JVM's helpers are in the same /proc. They are its direct
+                // children (--no-zygote).
+                if (_proc is not { HasExited: false } jvm)
+                    return (0, 0);
+                string jvmPid = jvm.Id.ToString();
                 int live = 0, zombies = 0;
                 foreach (string dir in Directory.EnumerateDirectories("/proc"))
                 {
@@ -630,6 +709,9 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
                     int close = stat.LastIndexOf(')');
                     if (open < 0 || close <= open || close + 2 >= stat.Length) continue;
                     if (stat.AsSpan(open + 1, close - open - 1).SequenceEqual("jcef_helper") is false) continue;
+                    // After ") " come the state and then the parent pid.
+                    string[] rest = stat[(close + 2)..].Split(' ', 3);
+                    if (rest.Length < 2 || rest[1] != jvmPid) continue;
                     if (stat[close + 2] == 'Z') zombies++;
                     else live++;
                 }

@@ -29,10 +29,6 @@ public class ExtensionsCodeExecTests
     [InlineData(typeof(ExtensionsController), "SideloadAsync", UserLevel.Owner)]
     [InlineData(typeof(ScrobblerController), "SaveComicVineApiKey", UserLevel.Owner)]
     [InlineData(typeof(ProviderController), "GetPreferencesAsync", UserLevel.Owner)]   // settings can hold a source login
-    [InlineData(typeof(SiteAuthController), "Save", UserLevel.Owner)]                  // the one shared cookie jar
-    [InlineData(typeof(SiteAuthController), "SaveCookie", UserLevel.Owner)]
-    [InlineData(typeof(SiteAuthController), "Relogin", UserLevel.Owner)]
-    [InlineData(typeof(SiteAuthController), "Delete", UserLevel.Owner)]
     public void Endpoint_requires_level(Type controller, string action, UserLevel expected)
     {
         MethodInfo m = controller.GetMethod(action)!;
@@ -43,6 +39,16 @@ public class ExtensionsCodeExecTests
         if (expected > UserLevel.User)
             Assert.IsType<StatusCodeResult>(Run(attr!, expected - 1));
     }
+
+    // 2026-12-31: site logins are per account (each in its own sidecar), so any
+    // signed-in account may manage its own; SiteAuthService refuses nobody/disabled.
+    [Theory]
+    [InlineData("Save")]
+    [InlineData("SaveCookie")]
+    [InlineData("Relogin")]
+    [InlineData("Delete")]
+    public void Site_logins_are_open_to_every_account(string action) =>
+        Assert.Null(typeof(SiteAuthController).GetMethod(action)!.GetCustomAttribute<RequireUserLevelAttribute>());
 
     private static IActionResult? Run(RequireUserLevelAttribute attr, UserLevel level)
     {

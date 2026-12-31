@@ -27,10 +27,13 @@ namespace Mihon.ExtensionsBridge.Core.Extensions
             // The JVM sidecar is THE extension engine — the cutover is complete, so it is
             // no longer gated behind RENZO_USE_SIDECAR. Registered after BridgeHost so the
             // working folder is initialized before the sidecar starts.
-            services.AddSingleton(sp => new Runtime.Sidecar.SidecarProcessManager(
-                new Runtime.Sidecar.SidecarOptions(),
+            // One instance per account with site logins plus the shared one (SidecarPool).
+            // SidecarProcessManager resolves to the SHARED instance, which holds no
+            // logins: code that has not been made account-aware fails closed.
+            services.AddSingleton(sp => new Runtime.Sidecar.SidecarPool(
                 sp.GetRequiredService<IWorkingFolderStructure>(),
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>().CreateLogger("Sidecar")));
+            services.AddSingleton(sp => sp.GetRequiredService<Runtime.Sidecar.SidecarPool>().Default);
             services.AddHostedService<Runtime.Sidecar.SidecarHostedService>();
             return services;
         }

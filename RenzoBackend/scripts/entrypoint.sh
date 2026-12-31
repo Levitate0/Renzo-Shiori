@@ -87,5 +87,24 @@ else
     echo "Note: bundled OAuth proxy not found at /app/oauthproxy — scrobbler linking disabled"
 fi
 
+# .NET heap ceiling, set inside the container (owner decision 2026-12-31: the
+# limiter lives in the app, not in a compose mem_limit). With a cgroup limit the
+# image's DOTNET_GCHeapHardLimitPercent applies to it, as before. Without one the
+# percent would apply to the whole host, so an absolute limit is computed from
+# host RAM instead: RENZO_DOTNET_HEAP_PERCENT of it (default 12, ~7.7G on 64G),
+# never above RENZO_DOTNET_HEAP_MAX_MB (default 12288). An explicit
+# DOTNET_GCHeapHardLimit from compose always wins.
+cg_max=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+if [ -z "${DOTNET_GCHeapHardLimit:-}" ] && [ "$cg_max" = "max" ]; then
+    total_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+    heap_mb=$(( total_kb / 1024 * ${RENZO_DOTNET_HEAP_PERCENT:-12} / 100 ))
+    max_mb=${RENZO_DOTNET_HEAP_MAX_MB:-12288}
+    [ "$heap_mb" -gt "$max_mb" ] && heap_mb=$max_mb
+    [ "$heap_mb" -lt 1024 ] && heap_mb=1024
+    export DOTNET_GCHeapHardLimit=$(printf '0x%x' $(( heap_mb * 1024 * 1024 )))
+    unset DOTNET_GCHeapHardLimitPercent
+    echo "No container memory limit: .NET heap limited to ${heap_mb} MB of $(( total_kb / 1024 )) MB host RAM"
+fi
+
 # Run the app as the correct user
 exec gosu "$user_name" xvfb-run --auto-servernum /app/RenzoBackend

@@ -22,7 +22,7 @@ import {
 /**
  * Settings → Site Logins. Logins for coin/paid scanlation sites: enter your
  * site username/password once, Renzo Shiori logs in server-side, harvests the
- * session cookies into the shared source jar, and the source then serves the
+ * session cookies into your account's own source jar, and the source then serves the
  * chapters you own — re-logging-in automatically when the session lapses.
  * Sites that can't be automated accept a pasted session cookie instead.
  */

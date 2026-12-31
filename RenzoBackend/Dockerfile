@@ -64,6 +64,10 @@ ENV RENZO_SIDECAR_JAVA=java \
 #                         ceiling, and the worst case becomes a recoverable
 #                         OutOfMemoryException on one request instead of the
 #                         runtime killing the container.
+#                         Only with a container memory limit: without one
+#                         (the live setup since 2026-12-31) entrypoint.sh
+#                         replaces it with an absolute DOTNET_GCHeapHardLimit
+#                         from host RAM (RENZO_DOTNET_HEAP_PERCENT, default 12).
 #
 # All three are plain env vars: override any of them at `docker run` without
 # rebuilding.

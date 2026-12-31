@@ -682,18 +682,19 @@ public class RolesAndMcpAccessTests : IDisposable
         Assert.True(await Services.Series.SeriesCommandService.FolderBelongsToAnotherUserAsync(Db(), "Shared", b.Id, default));
     }
 
-    // ---- second pass: auto-buy runs on the shared browser session = Owner only ----
+    // ---- 2026-12-31: site logins are per account, so auto-buy is too ----
 
     [Theory]
     [InlineData(UserLevel.User)]
     [InlineData(UserLevel.Admin)]
-    public async Task Auto_buy_on_a_users_own_series_is_refused_below_owner(UserLevel level)
+    public async Task Auto_buy_on_a_users_own_series_runs_on_their_own_login(UserLevel level)
     {
         UserEntity requester = AddUser(level);
         AddCred(requester.Id);
         var (series, _) = AddSeries(requester.Id, autoBuy: true);
 
+        // Past the account check; it stops only because no browser runs in a test.
         AutoBuyResultDto? r = await AutoBuy().PrecheckAsync(series, 5, requester, default);
-        Assert.Equal("not-owner", r?.Reason);
+        Assert.Equal("unavailable", r?.Reason);
     }
 }

@@ -669,7 +669,7 @@ namespace RenzoBackend.Services.Series
             ISourceInterop src;
             try
             {
-                src = await _mihon.SourceFromProviderIdAsync(serie.MihonProviderId!, token).ConfigureAwait(false);
+                src = await _mihon.SourceFromProviderIdAsync(serie.MihonProviderId!, series.OwnerId, token).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -1823,7 +1823,7 @@ namespace RenzoBackend.Services.Series
             {
                 try
                 {
-                    src = await _mihon.SourceFromProviderIdAsync(target.MihonProviderId!, token).ConfigureAwait(false);
+                    src = await _mihon.SourceFromProviderIdAsync(target.MihonProviderId!, series.OwnerId, token).ConfigureAwait(false);
                 }
                 catch (Exception e)
                 {

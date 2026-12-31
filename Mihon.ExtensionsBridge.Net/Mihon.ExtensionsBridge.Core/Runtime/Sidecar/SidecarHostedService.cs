@@ -6,12 +6,12 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
     /// <summary>Boots the JVM sidecar on startup when it's enabled, and tears it down on shutdown.</summary>
     public sealed class SidecarHostedService : IHostedService
     {
-        private readonly SidecarProcessManager _mgr;
+        private readonly SidecarPool _pool;
         private readonly ILogger<SidecarHostedService> _logger;
 
-        public SidecarHostedService(SidecarProcessManager mgr, ILogger<SidecarHostedService> logger)
+        public SidecarHostedService(SidecarPool pool, ILogger<SidecarHostedService> logger)
         {
-            _mgr = mgr;
+            _pool = pool;
             _logger = logger;
         }
 
@@ -19,7 +19,8 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
         {
             try
             {
-                await _mgr.EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+                // Only the shared instance at boot; an account's starts when it is used.
+                await _pool.Default.EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -28,6 +29,6 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
             }
         }
 
-        public Task StopAsync(CancellationToken cancellationToken) => _mgr.DisposeAsync().AsTask();
+        public Task StopAsync(CancellationToken cancellationToken) => _pool.DisposeAsync().AsTask();
     }
 }

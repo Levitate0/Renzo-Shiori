@@ -28,6 +28,7 @@ public class ReaderPreviewService
     private readonly IMemoryCache _cache;
     private readonly SiteAuth.SiteAuthService _siteAuth;
     private readonly Series.VComicsContentService _vcomics;
+    private readonly Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarPool? _pool;
     private readonly Downloads.DownloadCommandService _downloads;
     private readonly SourceHealthService _health;
     private readonly ILogger _logger;
@@ -82,8 +83,10 @@ public class ReaderPreviewService
     public ReaderPreviewService(AppDbContext db, MihonBridgeService mihon, IMemoryCache cache,
         SiteAuth.SiteAuthService siteAuth, StreamImageCache imageCache,
         Series.VComicsContentService vcomics, Downloads.DownloadCommandService downloads,
-        ILogger<ReaderPreviewService> logger, SourceHealthService health)
+        ILogger<ReaderPreviewService> logger, SourceHealthService health,
+        Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarPool? pool = null)
     {
+        _pool = pool;
         _health = health;
         _downloads = downloads;
         _db = db;
@@ -94,6 +97,13 @@ public class ReaderPreviewService
         _vcomics = vcomics;
         _logger = logger;
     }
+
+    /// <summary>
+    /// Preview caches are per sidecar instance: pages fetched on one account's
+    /// site login must never be served from cache to another account.
+    /// </summary>
+    private string Inst =>
+        (_pool?.KeyFor(Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarScope.Current) ?? Guid.Empty).ToString("N");
 
     private async Task<(LatestSerieEntity entity, ISourceInterop source)?> ResolveAsync(string mihonId, CancellationToken token)
     {
@@ -157,13 +167,13 @@ public class ReaderPreviewService
             return null;
         }
 
-        List<ParsedChapter>? chapters = _cache.Get<List<ParsedChapter>>($"pv:ch:{mihonId}");
+        List<ParsedChapter>? chapters = _cache.Get<List<ParsedChapter>>($"pv:{Inst}:ch:{mihonId}");
         if (chapters == null)
         {
             chapters = await src.GetChaptersAsync(manga, token).ConfigureAwait(false);
             if (chapters == null)
                 return null;
-            _cache.Set($"pv:ch:{mihonId}", chapters, CacheTtl);
+            _cache.Set($"pv:{Inst}:ch:{mihonId}", chapters, CacheTtl);
         }
 
         return new PreviewChaptersDto
@@ -190,7 +200,7 @@ public class ReaderPreviewService
     {
         // A Browse preview is someone reading: same priority as the library reader.
         Mihon.ExtensionsBridge.Core.Runtime.Sidecar.ImageFetchPriority.MarkInteractive();
-        string imgKey = $"pv:img:{mihonId}:{chapterIndex}:{pageIndex}";
+        string imgKey = $"pv:{Inst}:img:{mihonId}:{chapterIndex}:{pageIndex}";
         if (_imageCache.TryGet(imgKey, out StreamImageCache.Entry cached))
             return (new MemoryStream(cached.Bytes, writable: false), cached.ContentType);
 
@@ -225,7 +235,7 @@ public class ReaderPreviewService
 
     private async Task<List<Page>?> GetPageListAsync(string mihonId, int chapterIndex, Guid? userId, CancellationToken token)
     {
-        string key = $"pv:pg:{mihonId}:{chapterIndex}";
+        string key = $"pv:{Inst}:pg:{mihonId}:{chapterIndex}";
         List<Page>? pages = _cache.Get<List<Page>>(key);
         if (pages != null)
             return pages;
@@ -242,7 +252,7 @@ public class ReaderPreviewService
         }
         (LatestSerieEntity entity, ISourceInterop src) = resolved.Value;
 
-        string chapterKey = $"pv:ch:{mihonId}";
+        string chapterKey = $"pv:{Inst}:ch:{mihonId}";
         List<ParsedChapter>? chapters = _cache.Get<List<ParsedChapter>>(chapterKey);
         bool fromCache = chapters != null;
         if (chapters == null)
@@ -598,7 +608,13 @@ public class ReaderPreviewService
         SeriesProviderEntity target, decimal chapterNumber, bool forceRefresh, CancellationToken token)
     {
         ISourceInterop src;
-        try { src = await _mihon.SourceFromProviderIdAsync(target.MihonProviderId!, token).ConfigureAwait(false); }
+        try
+        {
+            // Streaming a library chapter runs on the series owner's sidecar (their site logins).
+            Guid owner = await _db.Series.AsNoTracking().Where(s => s.Id == target.SeriesId)
+                .Select(s => s.OwnerId).FirstOrDefaultAsync(token).ConfigureAwait(false);
+            src = await _mihon.SourceFromProviderIdAsync(target.MihonProviderId!, owner, token).ConfigureAwait(false);
+        }
         catch (Exception e) { _logger.LogWarning(e, "Stream: could not resolve source for {Provider}", target.Provider); return null; }
         if (src == null)
             return null;
@@ -791,8 +807,10 @@ public class ReaderPreviewService
         // back pages for something unpaid.
         if (pages == null || pages.Count == 0)
         {
+            Guid owner = await _db.Series.AsNoTracking().Where(s => s.Id == provider.SeriesId)
+                .Select(s => s.OwnerId).FirstOrDefaultAsync(token).ConfigureAwait(false);
             List<Page>? owned = await _vcomics
-                .TryGetPurchasedPagesAsync(AbsoluteChapterUrl(chapter, provider), token).ConfigureAwait(false);
+                .TryGetPurchasedPagesAsync(owner, AbsoluteChapterUrl(chapter, provider), token).ConfigureAwait(false);
             if (owned is { Count: > 0 })
                 return owned;
         }

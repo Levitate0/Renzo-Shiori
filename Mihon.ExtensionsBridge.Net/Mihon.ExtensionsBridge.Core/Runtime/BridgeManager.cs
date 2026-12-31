@@ -194,22 +194,20 @@ namespace Mihon.ExtensionsBridge.Core.Runtime
             // JVM sidecar path: mirror the same network settings to the out-of-process engine so
             // CloudflareInterceptor sees flareSolverrEnabled (else it throws "Cloudflare bypass ...
             // disabled") and SOCKS/proxy apply. The sidecar keeps unspecified keys at their current value.
-            if (_serviceProvider.GetService(typeof(Runtime.Sidecar.SidecarProcessManager)) is Runtime.Sidecar.SidecarProcessManager sidecar)
+            if (_serviceProvider.GetService(typeof(Runtime.Sidecar.SidecarPool)) is Runtime.Sidecar.SidecarPool pool)
             {
-                try
+                // Same map each sidecar gets on every (re)start — see
+                // SidecarNetworkSettings, which exists so these two cannot drift.
+                // Every running instance now; a stopped one reads it when it starts.
+                var settings = Runtime.Sidecar.SidecarNetworkSettings.Build(prefs);
+                if (settings.Count > 0)
                 {
-                    // Same map the sidecar gets on every (re)start — see
-                    // SidecarNetworkSettings, which exists so these two cannot drift.
-                    var settings = Runtime.Sidecar.SidecarNetworkSettings.Build(prefs);
-                    if (settings.Count > 0)
+                    await pool.Default.EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+                    foreach (Runtime.Sidecar.SidecarProcessManager sidecar in pool.Running.ToList())
                     {
-                        await sidecar.EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
-                        await sidecar.Client.ConfigAsync(settings, cancellationToken).ConfigureAwait(false);
+                        try { await sidecar.Client.ConfigAsync(settings, cancellationToken).ConfigureAwait(false); }
+                        catch (Exception ex) { _logger.LogWarning(ex, "Failed to push network settings to sidecar {Instance}.", sidecar.Name); }
                     }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to push network settings to the JVM sidecar.");
                 }
             }
 
@@ -260,21 +258,25 @@ namespace Mihon.ExtensionsBridge.Core.Runtime
             // "tuned"). The value also sizes the .NET-side image gate, and rides
             // the startup /config so a recycled JVM keeps it.
             Runtime.Sidecar.SidecarNetworkSettings.MaxRequestsPerHost = perHost;
-            if (_serviceProvider.GetService(typeof(Runtime.Sidecar.SidecarProcessManager)) is Runtime.Sidecar.SidecarProcessManager sidecar)
+            if (_serviceProvider.GetService(typeof(Runtime.Sidecar.SidecarPool)) is Runtime.Sidecar.SidecarPool pool)
             {
                 _ = Task.Run(async () =>
                 {
-                    try
+                    try { await pool.Default.EnsureStartedAsync(CancellationToken.None).ConfigureAwait(false); }
+                    catch (Exception ex) { _logger.LogWarning(ex, "Shared sidecar did not start for the maxRequestsPerHost push."); }
+                    foreach (Runtime.Sidecar.SidecarProcessManager sidecar in pool.Running.ToList())
                     {
-                        await sidecar.EnsureStartedAsync(CancellationToken.None).ConfigureAwait(false);
-                        await sidecar.Client.ConfigAsync(
-                            new Dictionary<string, object?> { ["maxRequestsPerHost"] = perHost.ToString() },
-                            CancellationToken.None).ConfigureAwait(false);
-                        _logger.LogInformation("Sidecar OkHttp maxRequestsPerHost set to {PerHost}.", perHost);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Could not push maxRequestsPerHost to the JVM sidecar; it applies on the next start.");
+                        try
+                        {
+                            await sidecar.Client.ConfigAsync(
+                                new Dictionary<string, object?> { ["maxRequestsPerHost"] = perHost.ToString() },
+                                CancellationToken.None).ConfigureAwait(false);
+                            _logger.LogInformation("Sidecar {Instance} OkHttp maxRequestsPerHost set to {PerHost}.", sidecar.Name, perHost);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Could not push maxRequestsPerHost to sidecar {Instance}; it applies on the next start.", sidecar.Name);
+                        }
                     }
                 });
             }

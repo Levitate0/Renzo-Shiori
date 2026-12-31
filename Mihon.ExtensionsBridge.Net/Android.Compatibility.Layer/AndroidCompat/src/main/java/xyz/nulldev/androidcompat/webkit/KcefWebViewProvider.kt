@@ -623,6 +623,14 @@ class KcefWebViewProvider(
                     log_file = NULL_DEVICE_PATH
                     trySetBooleanOption("external_message_pump", true)
                     trySetBooleanOption("multi_threaded_message_loop", false)
+                    // One profile per sidecar instance (each account's sign-ins are
+                    // its own). Unset, CEF picks a default under the home folder,
+                    // which every instance would share.
+                    System.getenv("RENZO_SIDECAR_CEF_PROFILE")?.takeIf { it.isNotBlank() }?.let {
+                        File(it).mkdirs()
+                        root_cache_path = it
+                        cache_path = it
+                    }
                 }
                 builder.addJcefArgs(
                    "--no-sandbox",

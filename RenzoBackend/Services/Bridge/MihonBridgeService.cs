@@ -20,7 +20,25 @@ namespace RenzoBackend.Services.Bridge
         private ConcurrentDictionary<string, Lazy<Task<IExtensionInterop>>> extOps = [];
 
         /// <summary>Sidecar generation the cached interops were built against.</summary>
-        private int _interopGeneration = -1;
+        private readonly ConcurrentDictionary<Guid, int> _interopGeneration = new();
+
+        private Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarPool? Pool =>
+            _services.GetService(typeof(Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarPool)) as Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarPool;
+
+        /// <summary>
+        /// extOps key: the sidecar instance the current call runs on (see
+        /// SidecarScope) plus the extension name, so one account's interop (and
+        /// the JVM holding its sign-ins) is never handed to another's call.
+        /// </summary>
+        private string OpKey(string name) =>
+            (Pool?.KeyFor(Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarScope.Current) ?? Guid.Empty).ToString("N") + "|" + name;
+
+        /// <summary>Drops <paramref name="name"/>'s cached interop on every instance.</summary>
+        private void DropName(string name)
+        {
+            foreach (string k in extOps.Keys.Where(k => k.EndsWith("|" + name, StringComparison.Ordinal)).ToList())
+                extOps.TryRemove(k, out _);
+        }
 
         /// <summary>
         /// The sidecar JVM is restarted automatically when it dies, but a restarted
@@ -33,20 +51,23 @@ namespace RenzoBackend.Services.Bridge
         /// </summary>
         private void DropInteropsIfSidecarRestarted()
         {
-            if (_services.GetService(typeof(Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarProcessManager))
-                is not Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarProcessManager mgr)
+            if (Pool?.Current is not { } mgr)
                 return;
             int generation = mgr.Generation;
-            if (generation == _interopGeneration)
+            int known = _interopGeneration.TryGetValue(mgr.InstanceKey, out int g) ? g : -1;
+            if (generation == known)
                 return;
-            if (_interopGeneration >= 0 && !extOps.IsEmpty)
+            string prefix = mgr.InstanceKey.ToString("N") + "|";
+            var mine = extOps.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+            if (known >= 0 && mine.Count > 0)
             {
                 _logger.LogWarning(
-                    "Sidecar restarted (generation {Old} -> {New}) — dropping {Count} cached source interop(s) so they reload into the new JVM.",
-                    _interopGeneration, generation, extOps.Count);
-                extOps.Clear();
+                    "Sidecar {Instance} restarted (generation {Old} -> {New}) — dropping {Count} cached source interop(s) so they reload into the new JVM.",
+                    mgr.Name, known, generation, mine.Count);
+                foreach (string k in mine)
+                    extOps.TryRemove(k, out _);
             }
-            _interopGeneration = generation;
+            _interopGeneration[mgr.InstanceKey] = generation;
         }
         
         public Task<Preferences> GetPreferencesAsync(CancellationToken cancellationToken) => _bridgeManager.GetPreferencesAsync(cancellationToken);
@@ -162,7 +183,7 @@ namespace RenzoBackend.Services.Bridge
                 group.AutoUpdate = false;
             group.ActiveEntry = idx;
             group = await _bridgeManager.LocalExtensionManager.SetActiveExtensionVersionAsync(group, token).ConfigureAwait(false);
-            extOps.TryRemove(name, out _); // drop the stale cached interop
+            DropName(name); // drop the stale cached interop
             return group;
         }
 
@@ -178,7 +199,7 @@ namespace RenzoBackend.Services.Bridge
                 group.ActiveEntry = group.Entries.IndexOf(lastEntry);
             }
             group = await _bridgeManager.LocalExtensionManager.SetActiveExtensionVersionAsync(group, token).ConfigureAwait(false);
-            extOps.TryRemove(name, out _);
+            DropName(name);
             return group;
         }
 
@@ -192,15 +213,16 @@ namespace RenzoBackend.Services.Bridge
             group.ActiveEntry = group.Entries.Count - 1;
             group.AutoUpdate = false;
             group = await _bridgeManager.LocalExtensionManager.SetActiveExtensionVersionAsync(group, token).ConfigureAwait(false);
-            extOps.TryRemove(group.Name, out _);
+            DropName(group.Name);
             return group;
         }
 
         private async Task<IExtensionInterop> GetFromNameAsync(string name, CancellationToken token = default)
         {
             DropInteropsIfSidecarRestarted();
-            Lazy<Task<IExtensionInterop>> value = extOps.GetOrAdd(name, (nam) =>
+            Lazy<Task<IExtensionInterop>> value = extOps.GetOrAdd(OpKey(name), _ =>
             {
+                string nam = name;
                 var allLocal = _bridgeManager.LocalExtensionManager.ListExtensions();
                 var repo = allLocal.FirstOrDefault(a => a.Name.Equals(nam, StringComparison.OrdinalIgnoreCase));
                 if (repo == null)
@@ -218,13 +240,14 @@ namespace RenzoBackend.Services.Bridge
             {
                 throw new InvalidOperationException("Package not found");
             }
-            Lazy<Task<IExtensionInterop>> value = extOps.GetOrAdd(repo.Name, (nam) =>
+            string repoName = repo.Name;
+            Lazy<Task<IExtensionInterop>> value = extOps.GetOrAdd(OpKey(repoName), _ =>
             {
-                var allLocal = _bridgeManager.LocalExtensionManager.ListExtensions();
-                var repo = allLocal.FirstOrDefault(a => a.Name.Equals(nam, StringComparison.OrdinalIgnoreCase));
-                if (repo == null)
-                    throw new InvalidOperationException($"Extension '{nam}' not found");
-                return new Lazy<Task<IExtensionInterop>>(_bridgeManager.LocalExtensionManager.GetInteropAsync(repo, token));
+                var current = _bridgeManager.LocalExtensionManager.ListExtensions();
+                var found = current.FirstOrDefault(a => a.Name.Equals(repoName, StringComparison.OrdinalIgnoreCase));
+                if (found == null)
+                    throw new InvalidOperationException($"Extension '{repoName}' not found");
+                return new Lazy<Task<IExtensionInterop>>(_bridgeManager.LocalExtensionManager.GetInteropAsync(found, token));
             });
             return await value.Value.ConfigureAwait(false);
         }
@@ -269,6 +292,18 @@ namespace RenzoBackend.Services.Bridge
             return GetFromMihonProviderIdAsync(mihonProviderName, token);
         }
 
+        /// <summary>
+        /// The source as <paramref name="actingUser"/> reaches it: on that account's
+        /// own sidecar when it has site logins, else the shared one. Work on a series
+        /// passes the series' OWNER, whoever triggered it (an Owner opening a user's
+        /// series runs on that user's sign-ins, never their own).
+        /// </summary>
+        public async Task<ISourceInterop> SourceFromProviderIdAsync(string mihonProviderName, Guid actingUser, CancellationToken token = default)
+        {
+            using (Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarScope.Enter(actingUser))
+                return await GetFromMihonProviderIdAsync(mihonProviderName, token).ConfigureAwait(false);
+        }
+
         public Task<RepositoryGroup?> AddExtensionAsync(TachiyomiExtension extension, bool force = false, CancellationToken token = default)
         {
             return _bridgeManager.LocalExtensionManager.AddExtensionAsync(extension, force, token);
@@ -287,6 +322,34 @@ namespace RenzoBackend.Services.Bridge
         public Task<IExtensionInterop> GetInteropAsync(RepositoryGroup entry, CancellationToken token = default)
         {
             return GetFromNameAsync(entry.Name, token);
+        }
+
+        /// <summary>
+        /// Extension settings are server-wide and Owner-only: read and written on
+        /// the shared instance (every account instance copies them from there when
+        /// it starts) and, on a save, also pushed into account instances running now.
+        /// </summary>
+        public async Task<IExtensionInterop> GetSharedInteropAsync(RepositoryGroup entry, CancellationToken token = default)
+        {
+            using (Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarScope.Enter(Guid.Empty))
+                return await GetFromNameAsync(entry.Name, token).ConfigureAwait(false);
+        }
+
+        public async Task SavePreferencesEverywhereAsync(RepositoryGroup entry, List<Mihon.ExtensionsBridge.Models.Extensions.UniquePreference> prefs, CancellationToken token = default)
+        {
+            await (await GetSharedInteropAsync(entry, token).ConfigureAwait(false)).SavePreferencesAsync(prefs, token).ConfigureAwait(false);
+            foreach (var mgr in Pool?.Running.Where(m => m.InstanceKey != Guid.Empty).ToList() ?? [])
+            {
+                try
+                {
+                    using (Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarScope.Enter(mgr.InstanceKey))
+                        await (await GetFromNameAsync(entry.Name, token).ConfigureAwait(false)).SavePreferencesAsync(prefs, token).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Extension settings for {Name} not pushed to sidecar {Instance}; it gets them on its next start.", entry.Name, mgr.Name);
+                }
+            }
         }
 
         public List<RepositoryGroup> ListExtensions()

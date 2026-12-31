@@ -79,10 +79,28 @@ namespace Mihon.ExtensionsBridge.Core.Services
         /// <summary>
         /// Cache of interop instances keyed by <see cref="RepositoryGroup"/> to avoid repeated initialization.
         /// </summary>
-        private ConcurrentDictionary<RepositoryGroup, GatekeptExtensionInterop> InteropCache { get; } = new();
+        /// Keyed per sidecar instance too: an interop talks to ONE JVM, and an
+        /// account's calls must reach its own instance (SidecarPool).
+        private ConcurrentDictionary<(Guid Instance, RepositoryGroup Group), GatekeptExtensionInterop> InteropCache { get; } = new();
 
-        /// <summary>Sidecar generation the cached interops were built against.</summary>
-        private int _interopGeneration = -1;
+        /// <summary>Sidecar generation each instance's cached interops were built against.</summary>
+        private readonly ConcurrentDictionary<Guid, int> _interopGeneration = new();
+
+        private Runtime.Sidecar.SidecarPool? Pool => _serviceProvider.GetService(typeof(Runtime.Sidecar.SidecarPool)) as Runtime.Sidecar.SidecarPool;
+
+        /// <summary>Drops every instance's cached interop for <paramref name="group"/>, optionally only those on another version.</summary>
+        private void DropGroup(RepositoryGroup group, string? keepVersion = null)
+        {
+            foreach (var key in InteropCache.Keys.Where(k => Equals(k.Group, group)).ToList())
+            {
+                if (keepVersion != null && InteropCache.TryGetValue(key, out var live) && live.Version == keepVersion)
+                    continue;
+                if (InteropCache.TryRemove(key, out var interop))
+                {
+                    try { interop.Dispose(); } catch (Exception ex) { _logger.LogError(ex, "Error disposing interop during removal for group {GroupName}.", group.Name); }
+                }
+            }
+        }
 
         /// <summary>
         /// Drops every cached interop when the sidecar JVM has restarted since they
@@ -91,29 +109,28 @@ namespace Mihon.ExtensionsBridge.Core.Services
         /// because nothing ever rebuilt them. Rebuilding re-loads the extension into
         /// the live JVM. Cheap enough to check on every interop acquisition.
         /// </summary>
-        private void DropInteropsIfSidecarRestarted()
+        private void DropInteropsIfSidecarRestarted(Runtime.Sidecar.SidecarProcessManager mgr)
         {
-            if (_serviceProvider.GetService(typeof(Runtime.Sidecar.SidecarProcessManager))
-                is not Runtime.Sidecar.SidecarProcessManager mgr)
-                return;
             int generation = mgr.Generation;
-            if (generation == _interopGeneration)
+            int known = _interopGeneration.TryGetValue(mgr.InstanceKey, out int g) ? g : -1;
+            if (generation == known)
                 return;
-            if (_interopGeneration >= 0 && !InteropCache.IsEmpty)
+            var mine = InteropCache.Where(kv => kv.Key.Instance == mgr.InstanceKey).ToArray();
+            if (known >= 0 && mine.Length > 0)
             {
                 _logger.LogWarning(
-                    "Sidecar restarted (generation {Old} -> {New}) — dropping {Count} cached extension interop(s); they point at sources the new JVM has not loaded.",
-                    _interopGeneration, generation, InteropCache.Count);
-                foreach (var kv in InteropCache.ToArray())
+                    "Sidecar {Instance} restarted (generation {Old} -> {New}) — dropping {Count} cached extension interop(s); they point at sources the new JVM has not loaded.",
+                    mgr.Name, known, generation, mine.Length);
+                foreach (var kv in mine)
                 {
                     if (InteropCache.TryRemove(kv.Key, out GatekeptExtensionInterop? stale))
                     {
                         try { stale.Dispose(); }
-                        catch (Exception ex) { _logger.LogError(ex, "Error disposing stale interop for group {GroupName}.", kv.Key.Name); }
+                        catch (Exception ex) { _logger.LogError(ex, "Error disposing stale interop for group {GroupName}.", kv.Key.Group.Name); }
                     }
                 }
             }
-            _interopGeneration = generation;
+            _interopGeneration[mgr.InstanceKey] = generation;
         }
 
         /// <summary>
@@ -201,16 +218,7 @@ namespace Mihon.ExtensionsBridge.Core.Services
                         group.ActiveEntry = group.Entries.IndexOf(lastEntry);
                     }
                 }
-                if (InteropCache.TryGetValue(group, out var interop))
-                {
-                    if (interop.Version != repoEntry.Extension.Version)
-                    {
-                        if (InteropCache.TryRemove(group, out var interop2))
-                        {
-                            try { interop2.Dispose(); } catch (Exception ex) { _logger.LogError(ex, "Error disposing interop during removal for group {GroupName}.", group.Name); }
-                        }
-                    }
-                }
+                DropGroup(group, keepVersion: repoEntry.Extension.Version);
                 await _workingStructure.SaveLocalRepositoryGroupsAsync(LocalExtensions, token).ConfigureAwait(false);
             }
             finally
@@ -258,16 +266,7 @@ namespace Mihon.ExtensionsBridge.Core.Services
             await _localExtensionsLock.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                if (InteropCache.TryGetValue(group, out var interop))
-                {
-                    if (interop.Version != current.Extension.Version)
-                    {
-                        if (InteropCache.TryRemove(group, out var interop2))
-                        {
-                            try { interop2.Dispose(); } catch (Exception ex) { _logger.LogError(ex, "Error disposing interop during removal for group {GroupName}.", group.Name); }
-                        }
-                    }
-                }
+                DropGroup(group, keepVersion: current.Extension.Version);
                 await _workingStructure.SaveLocalRepositoryGroupsAsync(LocalExtensions, token).ConfigureAwait(false);
             }
             finally
@@ -314,8 +313,7 @@ namespace Mihon.ExtensionsBridge.Core.Services
         /// extensions itself, so the in-process C# DEX->JAR step is redundant). Always the case
         /// now that the cutover is complete; the check remains only so a missing registration
         /// degrades instead of crashing.</summary>
-        private bool SidecarActive =>
-            _serviceProvider.GetService(typeof(Runtime.Sidecar.SidecarProcessManager)) is Runtime.Sidecar.SidecarProcessManager;
+        private bool SidecarActive => Pool != null;
 
         /// <summary>
         /// Builds the per-extension interop. The extension loads + runs on the real JVM via the
@@ -323,11 +321,14 @@ namespace Mihon.ExtensionsBridge.Core.Services
         /// is retained purely as a defensive fallback for a service-registration failure; it is
         /// not a supported mode and no configuration selects it. Same interface either way.
         /// </summary>
-        private IInternalExtensionInterop CreateInterop(IWorkingFolderStructure wk, RepositoryEntry en, ILogger log, string? optionalTempPath = null)
+        private IInternalExtensionInterop CreateInterop(IWorkingFolderStructure wk, RepositoryEntry en, ILogger log, string? optionalTempPath = null,
+            Runtime.Sidecar.SidecarProcessManager? on = null)
         {
-            if (_serviceProvider.GetService(typeof(Runtime.Sidecar.SidecarProcessManager)) is Runtime.Sidecar.SidecarProcessManager mgr)
+            if (Pool is { } pool)
             {
-                mgr.EnsureStartedAsync().GetAwaiter().GetResult();
+                // Bound to the instance it was made for, also when a version swap rebuilds it later.
+                Runtime.Sidecar.SidecarProcessManager mgr = on ?? pool.Default;
+                pool.EnsureStartedAsync(mgr).GetAwaiter().GetResult();
                 return new Runtime.Sidecar.SidecarExtensionInterop(wk, en, log, mgr.Client, optionalTempPath);
             }
             log.LogError("Sidecar process manager is not registered — falling back to the unsupported in-process IKVM engine.");
@@ -338,18 +339,21 @@ namespace Mihon.ExtensionsBridge.Core.Services
         {
             if (!_localInitialized)
                 throw new InvalidOperationException("Local extensions not initialized.");
-            DropInteropsIfSidecarRestarted();
+            Runtime.Sidecar.SidecarProcessManager? mgr = Pool?.Current;
+            if (mgr != null)
+                DropInteropsIfSidecarRestarted(mgr);
+            Guid instance = mgr?.InstanceKey ?? Guid.Empty;
             entry = ResolveLocal(entry);
             if (entry.ActiveEntry < 0 || entry.ActiveEntry >= entry.Entries.Count)
                 throw new InvalidOperationException("Active entry index is out of bounds for repository group.");
             RepositoryEntry initialEntry = entry.Entries[entry.ActiveEntry];
             try
             {
-                GatekeptExtensionInterop interop = InteropCache.GetOrAdd(entry, _ =>
+                GatekeptExtensionInterop interop = InteropCache.GetOrAdd((instance, entry), _ =>
                 {
                     GatekeptExtensionInterop created = new GatekeptExtensionInterop(_workingStructure, initialEntry,
-                        (wk, en, log) => CreateInterop(wk, en, log), _logger);
-                    _logger.LogInformation("Initialized interop for group {GroupName} version {Version}.", entry.Name, initialEntry.Extension.Version);
+                        (wk, en, log) => CreateInterop(wk, en, log, on: mgr), _logger);
+                    _logger.LogInformation("Initialized interop for group {GroupName} version {Version} on sidecar {Instance}.", entry.Name, initialEntry.Extension.Version, mgr?.Name ?? "-");
                     return created;
                 });
                 if (interop.Id == initialEntry.Id)
@@ -422,10 +426,7 @@ namespace Mihon.ExtensionsBridge.Core.Services
             if (!removed)
                 return false;
 
-            if (InteropCache.TryRemove(group, out var interop))
-            {
-                try { interop.Dispose(); } catch (Exception ex) { _logger.LogError(ex, "Error disposing interop during removal for group {GroupName}.", group.Name); }
-            }
+            DropGroup(group);
 
             try
             {
@@ -1183,11 +1184,11 @@ namespace Mihon.ExtensionsBridge.Core.Services
                         try
                         {
                             interop.Dispose();
-                            _logger.LogInformation("Disposed interop for group {GroupName}.", key?.Name ?? "<null>");
+                            _logger.LogInformation("Disposed interop for group {GroupName}.", key.Group?.Name ?? "<null>");
                         }
                         catch (Exception ex)
                         {
-                            _logger.LogError(ex, "Error disposing interop for group {GroupName}.", key?.Name ?? "<null>");
+                            _logger.LogError(ex, "Error disposing interop for group {GroupName}.", key.Group?.Name ?? "<null>");
                         }
                     }
                 }

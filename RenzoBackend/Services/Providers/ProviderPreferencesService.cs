@@ -62,7 +62,7 @@ namespace RenzoBackend.Services.Providers
                     _logger.LogError("No provider storage found for package '{PkgName}'", pkgName);
                     return null;
                 }
-                var extInterop = await _mihon.GetInteropAsync(repoGroup, token).ConfigureAwait(false);
+                var extInterop = await _mihon.GetSharedInteropAsync(repoGroup, token).ConfigureAwait(false);
                 if (extInterop==null)
                 {
                     _logger.LogError("No provider storage found for package '{PkgName}'", pkgName);
@@ -112,7 +112,7 @@ namespace RenzoBackend.Services.Providers
                     _logger.LogError("No provider storage found for package '{PkgName}'", preferences.PkgName);
                     return;
                 }
-                var extInterop = await _mihon.GetInteropAsync(repoGroup, token).ConfigureAwait(false);
+                var extInterop = await _mihon.GetSharedInteropAsync(repoGroup, token).ConfigureAwait(false);
                 if (extInterop == null)
                 {
                     _logger.LogError("No provider storage found for package '{PkgName}'", preferences.PkgName);
@@ -172,7 +172,7 @@ namespace RenzoBackend.Services.Providers
                         }
                     }
                 }
-                await extInterop.SavePreferencesAsync(allPreferences, token).ConfigureAwait(false);
+                await _mihon.SavePreferencesEverywhereAsync(repoGroup, allPreferences, token).ConfigureAwait(false);
 
                 if (userChanges.Count > 0 && userId != Guid.Empty)
                 {
@@ -425,7 +425,7 @@ namespace RenzoBackend.Services.Providers
                 var repoGroup = _mihon.ListExtensions().FirstOrDefault(a => a.GetActiveEntry().Extension.Package == pkgName);
                 if (repoGroup == null)
                     return;
-                var extInterop = await _mihon.GetInteropAsync(repoGroup, token).ConfigureAwait(false);
+                var extInterop = await _mihon.GetSharedInteropAsync(repoGroup, token).ConfigureAwait(false);
                 if (extInterop == null)
                     return;
 
@@ -459,7 +459,7 @@ namespace RenzoBackend.Services.Providers
                     }
                 }
                 if (changed)
-                    await extInterop.SavePreferencesAsync(live, token).ConfigureAwait(false);
+                    await _mihon.SavePreferencesEverywhereAsync(repoGroup, live, token).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

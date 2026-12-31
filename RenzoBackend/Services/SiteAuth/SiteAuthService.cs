@@ -55,18 +55,34 @@ public class SiteAuthService
     }
 
     /// <summary>
-    /// The cookie jar is ONE session shared by the whole server, and it is the
-    /// Owner's (auto-buy and every locked read run on it). Only an Owner's login
-    /// may write to it or clear it; a lower account's saved login is left unused.
+    /// Site logins are per account (owner decision 2026-12-31): each account
+    /// with a login gets its own sidecar instance (SidecarPool), and its cookies
+    /// go only there. Any active account may save one; saying so registers the
+    /// account with the pool, so the inject that follows lands in its instance.
     /// </summary>
-    private async Task<bool> MayUseJarAsync(Guid userId, CancellationToken token) =>
-        userId != Guid.Empty && await _db.Users.AsNoTracking()
-            .AnyAsync(u => u.Id == userId && u.Level == Models.Enums.UserLevel.Owner, token).ConfigureAwait(false);
+    private async Task<bool> MayUseJarAsync(Guid userId, CancellationToken token)
+    {
+        if (userId == Guid.Empty || !await _db.Users.AsNoTracking()
+                .AnyAsync(u => u.Id == userId && u.IsActive, token).ConfigureAwait(false))
+            return false;
+        Pool?.AddUserWithLogins(userId);
+        return true;
+    }
 
     private static readonly SiteLoginResult NotOwnerResult =
-        new(false, "failed", "Site logins share one session for the whole server, so only the owner's are used.", 0);
+        new(false, "failed", "Sign in to Renzo Shiori before saving a site login.", 0);
 
-    private SidecarProcessManager? Sidecar => _services.GetService(typeof(SidecarProcessManager)) as SidecarProcessManager;
+    private SidecarPool? Pool => _services?.GetService(typeof(SidecarPool)) as SidecarPool;
+
+    /// <summary>Tells the pool which accounts hold logins now (an account whose last one went loses its instance).</summary>
+    private async Task SyncPoolAsync(CancellationToken token)
+    {
+        if (Pool is not { } pool)
+            return;
+        List<Guid> users = await _db.SiteCredentials.AsNoTracking().Select(c => c.UserId).Distinct()
+            .ToListAsync(token).ConfigureAwait(false);
+        pool.SetUsersWithLogins(users);
+    }
 
     private async Task<string?> DomainForAsync(string provider, CancellationToken token)
     {
@@ -150,7 +166,7 @@ public class SiteAuthService
             return (cred, new SiteLoginResult(false, cred.Status, cred.StatusDetail, 0));
         }
 
-        int injected = _jar.Inject(cookies);
+        int injected = _jar.Inject(userId, cookies);
         bool good = injected > 0;
         cred.EncryptedCookies = good ? _protector.Encrypt(SerializeCookies(cookies)) : cred.EncryptedCookies;
         cred.Status = good ? "manual_cookie" : "failed";
@@ -166,13 +182,13 @@ public class SiteAuthService
             .FirstOrDefaultAsync(c => c.Id == id && c.UserId == userId, token).ConfigureAwait(false);
         if (cred == null)
             return;
-        // Only the Owner's login is the live session; removing anyone else's
-        // saved row must not sign the whole server out of the site.
+        // Signs out of the site in this account's own instance only.
         if (await MayUseJarAsync(userId, token).ConfigureAwait(false)
             && await DomainForAsync(cred.Provider, token).ConfigureAwait(false) is { } domain)
-            _jar.ClearHost(domain);
+            _jar.ClearHost(userId, domain);
         _db.SiteCredentials.Remove(cred);
         await _db.SaveChangesAsync(token).ConfigureAwait(false);
+        await SyncPoolAsync(token).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -294,7 +310,7 @@ public class SiteAuthService
 
         async Task<SiteLoginResult> AcceptAsync(string url, string field, List<HarvestedCookie> h)
         {
-            int inj = _jar.Inject(h);
+            int inj = _jar.Inject(cred.UserId, h);
             cred.EncryptedCookies = _protector.Encrypt(SerializeCookies(h));
             cred.LastLoginAt = DateTime.UtcNow;
             cred.Status = inj > 0 ? "ok" : "failed";
@@ -456,11 +472,13 @@ public class SiteAuthService
     private async Task<SiteLoginResult?> TryBrowserSignInAsync(SiteCredentialEntity cred, CoinSiteDefinition def, string password,
         CancellationToken token)
     {
-        if (Sidecar is not { } sidecar || string.IsNullOrEmpty(def.Domain))
+        if (Pool is not { } pool || string.IsNullOrEmpty(def.Domain) || !pool.HasOwnInstance(cred.UserId))
             return null;
+        SidecarProcessManager sidecar = pool.For(cred.UserId);
+        await pool.EnsureStartedAsync(sidecar, token).ConfigureAwait(false);
         string host = def.Domain.TrimStart('.');
         static string Sig(HarvestedCookie c) => c.Name + "=" + c.Value;
-        HashSet<string> before = _jar.Snapshot(host).Select(Sig).ToHashSet();
+        HashSet<string> before = _jar.Snapshot(cred.UserId, host).Select(Sig).ToHashSet();
         string outcome;
         try
         {
@@ -495,7 +513,7 @@ public class SiteAuthService
                 return null;
         }
 
-        List<HarvestedCookie> session = _jar.Snapshot(host).Where(c => !IsVisitorCookie(c.Name)).ToList();
+        List<HarvestedCookie> session = _jar.Snapshot(cred.UserId, host).Where(c => !IsVisitorCookie(c.Name)).ToList();
         if (!session.Any(c => !before.Contains(Sig(c))))
             return Failed($"Signed in on {cred.Provider}'s own form, but the site keeps that sign-in inside the page rather than in a cookie, " +
                 "so chapters can't use it. " + SignInAdvice);
@@ -618,7 +636,7 @@ public class SiteAuthService
 
         if (renewed != null && !ReferenceEquals(renewed, stored))
             cred.EncryptedCookies = _protector.Encrypt(SerializeCookies(renewed));
-        int injected = _jar.Inject(renewed ?? stored);
+        int injected = _jar.Inject(cred.UserId, renewed ?? stored);
         if (injected == 0)
             return null;
         cred.Status = "ok";
@@ -713,7 +731,7 @@ public class SiteAuthService
         List<HarvestedCookie> live = renewed ?? stored;
         if (renewed != null)
             cred.EncryptedCookies = _protector.Encrypt(SerializeCookies(renewed));
-        int injected = _jar.Inject(live);
+        int injected = _jar.Inject(cred.UserId, live);
         if (injected == 0)
         {
             cred.Status = "failed";
@@ -1149,19 +1167,23 @@ public class SiteAuthService
         return (cred, result);
     }
 
-    /// <summary>On startup, re-inject cached cookies for every stored credential.</summary>
-    public async Task RestoreAllAsync(CancellationToken token = default)
+    /// <summary>
+    /// On startup: tells the pool which accounts hold logins. Nothing starts
+    /// here; an account's instance starts on its first source call and then
+    /// gets its logins back through <see cref="RestoreForUserAsync"/>.
+    /// </summary>
+    public Task RestoreAllAsync(CancellationToken token = default) => SyncPoolAsync(token);
+
+    /// <summary>Re-injects one account's saved logins into its own instance (run when that instance starts).</summary>
+    public async Task RestoreForUserAsync(Guid userId, CancellationToken token = default)
     {
-        // Only the Owner's: lower accounts' rows never write to the shared jar.
-        List<Guid> owners = await _db.Users.AsNoTracking()
-            .Where(u => u.Level == Models.Enums.UserLevel.Owner).Select(u => u.Id).ToListAsync(token).ConfigureAwait(false);
-        List<SiteCredentialEntity> all = await _db.SiteCredentials
-            .Where(c => owners.Contains(c.UserId)).ToListAsync(token).ConfigureAwait(false);
+        List<SiteCredentialEntity> mine = await _db.SiteCredentials.AsNoTracking()
+            .Where(c => c.UserId == userId).ToListAsync(token).ConfigureAwait(false);
         int total = 0;
-        foreach (SiteCredentialEntity cred in all)
+        foreach (SiteCredentialEntity cred in mine)
             total += ReinjectCached(cred);
         if (total > 0)
-            _logger.LogInformation("Restored {Count} site-login cookies into the shared jar", total);
+            _logger.LogInformation("Restored {Count} site-login cookies into account {User}'s sidecar", total, userId);
     }
 
     /// <summary>
@@ -1183,12 +1205,12 @@ public class SiteAuthService
                 return 0;
             var held = new HashSet<string>(StringComparer.Ordinal);
             foreach (string host in cookies.Select(c => c.Domain.TrimStart('.').ToLowerInvariant()).Distinct())
-                foreach (HarvestedCookie c in _jar.Snapshot(host))
+                foreach (HarvestedCookie c in _jar.Snapshot(cred.UserId, host))
                     if (!string.IsNullOrEmpty(c.Value))
                         held.Add(host + "|" + c.Name);
             List<HarvestedCookie> missing = cookies
                 .Where(c => !held.Contains(c.Domain.TrimStart('.').ToLowerInvariant() + "|" + c.Name)).ToList();
-            int restored = missing.Count == 0 ? 0 : _jar.Inject(missing);
+            int restored = missing.Count == 0 ? 0 : _jar.Inject(cred.UserId, missing);
             // Cookies already in place count as restored: the session is there.
             return restored + (cookies.Count - missing.Count);
         }

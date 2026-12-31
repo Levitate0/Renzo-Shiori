@@ -83,9 +83,28 @@ public class SystemHealthController : ControllerBase
         QueueSettings? dl = _jobs.GetQueueSettings().FirstOrDefault(q => q.Name == JobQueues.Downloads);
         QueueSettings? df = _jobs.GetQueueSettings().FirstOrDefault(q => q.Name == JobQueues.Default);
 
+        // Per-account sidecars (one per account with site logins) and the memory budget that starts them.
+        object? accountEngines = null;
+        if (_services.GetService(typeof(SidecarPool)) is SidecarPool pool)
+        {
+            var mine = pool.All.Where(m => m.InstanceKey != Guid.Empty).ToList();
+            (long totalMb, long availableMb) = MemoryBudget.ReadHost();
+            string heap = SidecarPool.UserHeap(pool.Default);
+            accountEngines = new
+            {
+                running = mine.Count(m => m.IsReady),
+                known = mine.Count,
+                capacity = MemoryBudget.Capacity(heap),
+                costMbEach = MemoryBudget.CostMb(heap),
+                hostTotalMb = totalMb,
+                hostAvailableMb = availableMb,
+            };
+        }
+
         return Ok(new
         {
             engine,
+            accountEngines,
             downloads = new
             {
                 slotsInUse = _queue.HeldSlots(JobQueues.Downloads),

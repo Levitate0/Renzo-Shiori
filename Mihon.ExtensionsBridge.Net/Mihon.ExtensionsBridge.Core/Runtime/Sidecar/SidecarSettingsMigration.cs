@@ -76,7 +76,7 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
             return tail == "size" || tail.All(char.IsDigit) ? key[..dot] : key;
         }
 
-        private static Dictionary<string, string> Read(string file)
+        internal static Dictionary<string, string> Read(string file)
         {
             var doc = XDocument.Load(file);
             return doc.Root!.Elements("entry")
@@ -85,7 +85,7 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
         }
 
         // Java's Properties.storeToXML shape, which loadFromXML reads back.
-        private static void Write(string file, Dictionary<string, string> values)
+        internal static void Write(string file, Dictionary<string, string> values)
         {
             var doc = new XDocument(
                 new XDeclaration("1.0", "UTF-8", null),

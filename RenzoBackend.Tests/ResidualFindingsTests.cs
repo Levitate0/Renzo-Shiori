@@ -134,32 +134,37 @@ public class ResidualFindingsTests : IDisposable
         Assert.False(await SeriesCommandService.FolderPredatesOwnerAsync(Db(), new SettingsDto { StorageFolder = _root }, "Owner/Old", owner.Id, default));
     }
 
-    // ---- L18: only the Owner's site login touches the shared jar ----
+    // ---- 2026-12-31: site logins are per account (each in its own sidecar) ----
 
     private static SiteAuthService SiteAuth(AppDbContext db) =>
         // Jar, protector, registry etc. are null on purpose: a refused caller must
         // never reach them.
         new(db, null!, null!, null!, null!, null!, null!, NullLogger<SiteAuthService>.Instance);
 
-    [Theory]
-    [InlineData(UserLevel.User)]
-    [InlineData(UserLevel.Manager)]
-    [InlineData(UserLevel.Admin)]
-    public async Task Below_owner_a_site_login_never_reaches_the_jar(UserLevel level)
+    [Fact]
+    public async Task Nobody_and_a_disabled_account_cannot_save_a_site_login()
     {
-        UserEntity u = AddUser(level);
-        var (cred, result) = await SiteAuth(Db()).SaveAndLoginAsync(u.Id, "SiteA", "me", "pw");
-        Assert.False(result.Success);
-        Assert.Equal(Guid.Empty, cred.Id);
-        Assert.False((await SiteAuth(Db()).SaveCookieAsync(u.Id, "SiteA", "me", "session=abc")).result.Success);
-        Assert.Empty(Db().SiteCredentials.Where(c => c.UserId == u.Id));
+        UserEntity u = AddUser(UserLevel.User);
+        var db = Db();
+        db.Users.Find(u.Id)!.IsActive = false;
+        db.SaveChanges();
+
+        foreach (Guid who in new[] { u.Id, Guid.Empty })
+        {
+            var (cred, result) = await SiteAuth(Db()).SaveAndLoginAsync(who, "SiteA", "me", "pw");
+            Assert.False(result.Success);
+            Assert.Equal(Guid.Empty, cred.Id);
+            Assert.False((await SiteAuth(Db()).SaveCookieAsync(who, "SiteA", "me", "session=abc")).result.Success);
+        }
+        Assert.Empty(Db().SiteCredentials);
     }
 
     [Fact]
-    public async Task A_lower_accounts_old_row_is_neither_used_nor_able_to_clear_the_jar()
+    public async Task A_disabled_accounts_row_is_not_used_and_still_deletes()
     {
         UserEntity admin = AddUser(UserLevel.Admin);
         var db = Db();
+        db.Users.Find(admin.Id)!.IsActive = false;
         var row = new SiteCredentialEntity { Id = Guid.NewGuid(), UserId = admin.Id, Provider = "SiteA", Username = "me" };
         db.SiteCredentials.Add(row);
         db.SaveChanges();

@@ -138,13 +138,8 @@ public class ChapterAutoBuyService
             ? await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == ownerId, token).ConfigureAwait(false)
             : requester ?? await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Level == UserLevel.Owner, token).ConfigureAwait(false);
         Guid credUserId = owner?.Id ?? Guid.Empty;
-        // The extension browser has ONE cookie jar per site, shared by every
-        // account: the buy first runs on whatever session it already holds (and a
-        // pasted cookie replaces it for everyone). So only the Owner's coins can be
-        // safely spent through it; another user's "buy" would run on the Owner's
-        // session. Until sessions are kept per user, auto-buy is the Owner's.
-        if (owner != null && owner.Level != UserLevel.Owner)
-            return (new AutoBuyResultDto { Status = "off", Reason = "not-owner" }, null);
+        // Each account with site logins has its own sidecar (SidecarPool), so a
+        // buy runs on the series owner's own sessions and coins, never another's.
         bool enabled = series.AutoBuyPaidChapters ?? owner?.GetAutoBuyPaidChapters() ?? false;
         if (!enabled && !dryRun)
             return (new AutoBuyResultDto { Status = "off" }, null);
@@ -197,8 +192,12 @@ public class ChapterAutoBuyService
         if (pick.cred == null)
             pick = withCred.First();
 
-        if (_services.GetService(typeof(SidecarProcessManager)) is not SidecarProcessManager sidecar)
+        // Only in the owner's own instance: the shared one holds nobody's session.
+        if (_services.GetService(typeof(SidecarPool)) is not SidecarPool pool)
             return (Fail("unavailable", "Auto-buy needs the extension host's browser, which isn't running.", pick.p.Provider), null);
+        if (!pool.HasOwnInstance(credUserId))
+            return (Fail("no-login", "Auto-buy needs a site login on this account (Account → Site Logins).", pick.p.Provider), null);
+        SidecarProcessManager sidecar = pool.For(credUserId);
 
         return (null, new Plan(series, ownerId, pick.p, pick.c!, pick.cred, sidecar, credUserId, maxCoins));
     }
@@ -216,6 +215,9 @@ public class ChapterAutoBuyService
         string site, string url, bool dryRun, StrongBox<string?> loginOutcome, CancellationToken token)
     {
         SidecarProcessManager sidecar = plan.Sidecar;
+        // Through the pool: the memory budget applies and the account's logins come back on start.
+        if (_services.GetService(typeof(SidecarPool)) is SidecarPool pool)
+            await pool.EnsureStartedAsync(sidecar, token).ConfigureAwait(false);
         Guid ownerId = plan.OwnerId;
         SiteCredentialEntity? cred = plan.Cred;
         int maxCoins = plan.MaxCoins;

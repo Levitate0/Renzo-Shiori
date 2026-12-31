@@ -77,7 +77,8 @@ public class VComicsContentService
     /// that chapter, else null (not this platform / not logged in / not purchased).
     /// Never throws.
     /// </summary>
-    public async Task<List<Page>?> TryGetPurchasedPagesAsync(string? absoluteChapterUrl, CancellationToken token = default)
+    /// <param name="seriesOwner">Whose purchase: only that account's own sign-in is asked.</param>
+    public async Task<List<Page>?> TryGetPurchasedPagesAsync(Guid seriesOwner, string? absoluteChapterUrl, CancellationToken token = default)
     {
         try
         {
@@ -96,7 +97,7 @@ public class VComicsContentService
 
             string host = uri.Host;
             // Only worth asking when we actually hold a session for the site.
-            List<HarvestedCookie> jar = _cookies.Snapshot(host);
+            List<HarvestedCookie> jar = _cookies.Snapshot(seriesOwner, host);
             if (jar.Count == 0)
                 return null;
 

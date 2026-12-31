@@ -44,8 +44,16 @@ namespace Mihon.ExtensionsBridge.Core.Runtime.Sidecar
         public static string NewSecret() =>
             Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
+        private long _lastUsedTicks = DateTime.UtcNow.Ticks;
+
+        /// <summary>When real work last went through (UTC); the watchdog's /health and /status probes don't count.</summary>
+        public DateTime LastUsedAt => new(Interlocked.Read(ref _lastUsedTicks), DateTimeKind.Utc);
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            string path = request.RequestUri?.AbsolutePath ?? "";
+            if (path is not ("/health" or "/status"))
+                Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
             string? secret = _secret;
             if (!string.IsNullOrEmpty(secret))
             {

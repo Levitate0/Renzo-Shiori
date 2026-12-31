@@ -488,10 +488,22 @@ namespace RenzoBackend.Services.Background
 
                 scope.ServiceProvider.GetRequiredService<ReadStateService>().PrefetchCache(await db.Series.ToListAsync(cancellationToken).ConfigureAwait(false));
 
-                // Re-inject saved coin-site login cookies into the shared jar so
-                // paid-chapter access survives a restart without a re-login.
+                // Site logins live in each account's own sidecar (SidecarPool):
+                // the pool learns who has them now, and an account's instance gets
+                // its saved cookies back whenever it (re)starts.
                 try
                 {
+                    var pool = scope.ServiceProvider.GetRequiredService<Mihon.ExtensionsBridge.Core.Runtime.Sidecar.SidecarPool>();
+                    Guid ownerId = await db.Users.AsNoTracking().Where(u => u.Level == Models.Enums.UserLevel.Owner)
+                        .OrderBy(u => u.CreatedAt).Select(u => u.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+                    await pool.MoveSharedLoginsToAsync(ownerId, cancellationToken).ConfigureAwait(false);
+                    IServiceScopeFactory factory = _scopeFactory;
+                    pool.OnInstanceStarted = async userId =>
+                    {
+                        using IServiceScope s = factory.CreateScope();
+                        await s.ServiceProvider.GetRequiredService<SiteAuth.SiteAuthService>()
+                            .RestoreForUserAsync(userId).ConfigureAwait(false);
+                    };
                     await scope.ServiceProvider.GetRequiredService<SiteAuth.SiteAuthService>()
                         .RestoreAllAsync(cancellationToken).ConfigureAwait(false);
                 }
