@@ -90,7 +90,8 @@ public class CustomContext extends Context {
 
     @Override
     public Resources getResources() {
-        return null;
+        // Extensions read e.g. getResources().getConfiguration().uiMode (AllAnime 1.6.35); null crashed them.
+        return Resources.getSystem();
     }
 
     @Override

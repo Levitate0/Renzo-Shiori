@@ -46,7 +46,7 @@ object SidecarConvert {
      * Bump when the conversion output changes, so jars converted by an older
      * pipeline are redone once instead of being reused.
      */
-    private const val CONVERTER_VERSION = "1"
+    private const val CONVERTER_VERSION = "2" // 2: fixInterfaceCalls
 
     private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
@@ -105,6 +105,7 @@ object SidecarConvert {
                 extractAssets(apk, outJar)
                 reframe(outJar)
             }
+            fixInterfaceCalls(outJar)
         } finally {
             sigJar.delete(); enjJar.delete()
         }
@@ -259,6 +260,71 @@ object SidecarConvert {
             }
         }
         writeZip(jar, out)
+    }
+
+    // ---- pass 4: calls to an interface's static or private methods ----
+    //
+    // Dex has no "owner is an interface" bit on invoke-static/direct, so enjarify and dex2jar
+    // emit a plain Methodref and the JVM throws IncompatibleClassChangeError ("must be
+    // InterfaceMethodref constant"): allanime 1.6.35 calling Job.cancel$default, for one.
+    // Those call sites get itf=true, and only their class is raised to v52, the first
+    // version that allows it (no frames needed: the sidecar runs -Xverify:none).
+    private val hostInterfaces = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    private fun hostIsInterface(owner: String): Boolean = hostInterfaces.getOrPut(owner) {
+        runCatching {
+            SidecarConvert::class.java.classLoader.getResourceAsStream("$owner.class")
+                ?.use { ClassReader(it.readBytes()).access and Opcodes.ACC_INTERFACE != 0 } ?: false
+        }.getOrDefault(false)
+    }
+
+    internal fun fixInterfaceCalls(jar: File) {
+        val entries = LinkedHashMap<String, ByteArray>()
+        ZipFile(jar).use { zf ->
+            val en = zf.entries()
+            while (en.hasMoreElements()) {
+                val e = en.nextElement()
+                if (!e.isDirectory) entries[e.name] = zf.getInputStream(e).use { it.readBytes() }
+            }
+        }
+        val local = HashMap<String, Boolean>()
+        for ((name, bytes) in entries) if (name.endsWith(".class") && isClass(bytes)) {
+            val cr = ClassReader(bytes)
+            local[cr.className] = cr.access and Opcodes.ACC_INTERFACE != 0
+        }
+        fun wrong(op: Int, owner: String?, itf: Boolean) = !itf && owner != null &&
+            (op == Opcodes.INVOKESTATIC || op == Opcodes.INVOKESPECIAL) && (local[owner] ?: hostIsInterface(owner))
+
+        var changed = false
+        val out = LinkedHashMap<String, ByteArray>()
+        for ((name, bytes) in entries) {
+            out[name] = bytes
+            if (!name.endsWith(".class") || !isClass(bytes)) continue
+            val cr = ClassReader(bytes)
+            var needs = false
+            cr.accept(object : ClassVisitor(Opcodes.ASM9) {
+                override fun visitMethod(a: Int, n: String?, d: String?, s: String?, ex: Array<String>?) =
+                    object : MethodVisitor(Opcodes.ASM9) {
+                        override fun visitMethodInsn(op: Int, owner: String?, n: String?, d: String?, itf: Boolean) {
+                            if (wrong(op, owner, itf)) needs = true
+                        }
+                    }
+            }, ClassReader.SKIP_FRAMES)
+            if (!needs) continue
+            val cw = ClassWriter(0)
+            cr.accept(object : ClassVisitor(Opcodes.ASM9, cw) {
+                override fun visit(v: Int, ac: Int, n: String?, sig: String?, sup: String?, i: Array<String>?) =
+                    super.visit(if ((v and 0xFFFF) < Opcodes.V1_8) Opcodes.V1_8 else v, ac, n, sig, sup, i)
+                override fun visitMethod(a: Int, n: String?, d: String?, s: String?, ex: Array<String>?): MethodVisitor =
+                    object : MethodVisitor(Opcodes.ASM9, super.visitMethod(a, n, d, s, ex)) {
+                        override fun visitMethodInsn(op: Int, owner: String?, n: String?, d: String?, itf: Boolean) =
+                            super.visitMethodInsn(op, owner, n, d, itf || wrong(op, owner, itf))
+                    }
+            }, 0)
+            out[name] = cw.toByteArray()
+            changed = true
+        }
+        if (changed) writeZip(jar, out)
     }
 
     private class VersionDowngrader(cw: ClassVisitor) : ClassVisitor(Opcodes.ASM9, cw) {
